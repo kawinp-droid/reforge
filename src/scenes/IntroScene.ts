@@ -6,6 +6,8 @@ import { art, cover, fit } from '../view/art';
 import { Fx } from '../view/fx/Fx';
 import { PALETTE } from '../view/fx/palette';
 import { rays } from '../view/fx/rays';
+import { askNow } from '../view/install';
+import { openInstall } from './InstallSheet';
 import { askNames } from '../view/nameEntry';
 import { validName } from '../view/name';
 import { OpeningAct, type Anvil } from '../view/openingAct';
@@ -99,9 +101,11 @@ export class TitleScene extends Phaser.Scene {
         if (data.replay) return void this.time.delayedCall(1200, story);
         start.setVisible(true);
         version.setVisible(true);
+        this.offerInstall();
       });
       return;
     }
+    this.offerInstall();
     if (calm()) return;
 
     // he steps in; the name falls and lands
@@ -115,6 +119,18 @@ export class TitleScene extends Phaser.Scene {
       part.y = y - top - 260;
       this.tweens.add({ targets: part, y, delay: 120, duration: 230, ease: 'Quad.easeIn', onComplete: i ? undefined : () => this.land(top, name, [...chains, board, rest], glow, light) });
     }
+  }
+
+  /** Once the finished title has been seen for a moment. The phone's own offer may come a little late. */
+  private offerInstall(): void {
+    let tries = 0;
+    const look = this.time.addEvent({
+      delay: 900, repeat: 4, callback: () => {
+        if (!askNow() && ++tries < 5) return;
+        look.remove();
+        if (askNow()) openInstall(this);
+      },
+    });
   }
 
   private land(top: number, name: Phaser.GameObjects.Text, under: (Phaser.GameObjects.Components.Transform & Phaser.GameObjects.GameObject)[], glow: Phaser.GameObjects.Image, light: Phaser.GameObjects.Image): void {

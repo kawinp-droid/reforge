@@ -7,6 +7,8 @@ import { act, getState } from '../store';
 import { fit, lazyArt } from '../view/art';
 import { setPart } from '../view/forgeSet';
 import { tellStory } from '../view/story';
+import { wayNow } from '../view/install';
+import { openInstall } from './InstallSheet';
 import { openReset } from './ResetSheet';
 import { INK, button, fitText, panel, plate, popup, tappable, toast, txt } from '../view/ui';
 import type { AccountScene } from './AccountScene';
@@ -157,9 +159,16 @@ export function openSettings(scene: Phaser.Scene): void {
   const line = scene.add.graphics();
   line.lineStyle(3, 0x120906, 0.8).lineBetween(width / 2 - 250, top + h - 290, width / 2 + 250, top + h - 290);
   line.lineStyle(2, 0xb5542e, 0.6).lineBetween(width / 2 - 250, top + h - 287, width / 2 + 250, top + h - 287);
-  layer.add([line, button(scene, width / 2, top + h - 228, 320, t('reset.open'), () => {
+  const install = wayNow() !== null;
+  layer.add([line, button(scene, width / 2 + (install ? 138 : 0), top + h - 228, install ? 260 : 320, t('reset.open'), () => {
     layer.destroy();
     openReset(scene, () => openSettings(scene));
   }, { style: 'red', h: 90, size: 30 })]);
+  if (install) {
+    layer.add(button(scene, width / 2 - 138, top + h - 228, 260, t('install.settings'), () => {
+      layer.destroy();
+      openInstall(scene, () => openSettings(scene));
+    }, { h: 90, size: 30 }));
+  }
   layer.add(button(scene, width / 2, top + h - 80, 340, t('common.close'), () => layer.destroy()));
 }

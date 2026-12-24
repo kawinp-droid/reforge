@@ -7,6 +7,7 @@ import { createServer as netServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build, createServer, preview } from 'vite';
+import { playInstall } from './shots-install.mjs';
 import { playMasters } from './shots-masters.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -522,7 +523,8 @@ try {
     await finger('touchStart', rest);
     // a few steps aside first: a boss that comes to him may fall before he has walked anywhere
     for (const end = Date.now() + 1500; walked <= 60 && Date.now() < end; ) {
-      await finger('touchMove', { x: rest.x + 45, y: rest.y });
+      // towards the farther wall: the last fight may have left him against one
+      await finger('touchMove', { x: rest.x + (from.x < 360 ? 45 : -45), y: rest.y });
       await page.waitForTimeout(60);
       const now = await read();
       walked = Math.max(walked, Math.hypot(now.x - from.x, now.y - from.y));
@@ -1018,14 +1020,14 @@ try {
   await playForge('set-');
 
   step = 'the other masters';
-  const masters = await playMasters({
-    browser, url: GAME, blank: `${BASE}icons/icon-192.png`, key: SAVE_KEY, save: await state(), t,
-    watch: (p, name) => {
-      p.on('console', m => m.type() === 'error' && errors.push(`console [${name}]: ${m.text()}`));
-      p.on('pageerror', e => errors.push(`page [${name}]: ${e.stack ?? e.message}`));
-      p.on('request', r => requests.push(r.url()));
-    },
-  });
+  const watch = (p, name) => {
+    p.on('console', m => m.type() === 'error' && errors.push(`console [${name}]: ${m.text()}`));
+    p.on('pageerror', e => errors.push(`page [${name}]: ${e.stack ?? e.message}`));
+    p.on('request', r => requests.push(r.url()));
+  };
+  const masters = await playMasters({ browser, url: GAME, blank: `${BASE}icons/icon-192.png`, key: SAVE_KEY, save: await state(), t, watch });
+  step = 'the offer to install';
+  masters.push(...await playInstall({ browser, url: GAME, save: await state(), t, watch }));
   for (const { name, png } of masters) writeFileSync(`${SHOTS}/${String(++shots).padStart(2, '0')}-${name}.png`, png);
 
   step = 'new game';

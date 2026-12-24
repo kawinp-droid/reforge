@@ -87,6 +87,9 @@
       // Self-diagnosis: if the game errors or its loading stands still, show what the
       // phone reports so a screenshot explains the problem. Plain script so it runs even if the game
       // code fails to load.
+      // The phone's offer to install the game, kept until the game asks (src/view/install.ts).
+      window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__install = e; });
+      window.addEventListener('appinstalled', function () { window.__install = null; });
       (function () {
         var errors = [];
         var shown = null;
