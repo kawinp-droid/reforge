@@ -1,0 +1,77 @@
+Sounds from Soundza, free for commercial use, no attribution needed: https://soundza.com/license
+If this project is shared publicly, a link to soundza.com is appreciated, e.g. 'Sound effects: soundza.com'.
+
+- hammer-1.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- hammer-2.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- hammer-2.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- hammer-3.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- hammer-3.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- hammer-3.mp3 — "Hammer Strike On Metal" — https://soundza.com/sound/hammer-strike-on-metal
+- hammer-4.mp3 — "Metal Hammer Strike" — https://soundza.com/sound/metal-hammer-strike
+- hammer-4.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- hammer-4.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- hammer-4.mp3 — "Heavy Sword Impact" — https://soundza.com/sound/heavy-sword-impact
+- clang.mp3 — "Metal Hammer Strike" — https://soundza.com/sound/metal-hammer-strike
+- clang.mp3 — "Heavy Sword Impact" — https://soundza.com/sound/heavy-sword-impact
+- clang.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- impact.mp3 — "Large Explosion Boom Deep" — https://soundza.com/sound/large-explosion-boom-deep
+- impact.mp3 — "Deep Sub Impact" — https://soundza.com/sound/deep-sub-impact
+- impact.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- success.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- success.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- success.mp3 — "Cinematic Brass Hit in A Minor" — https://soundza.com/sound/cinematic-brass-hit-in-a-minor
+- success.mp3 — "(generated) low male choir chord" — https://soundza.com/g/cmy06opul000l08l5gyks0sea
+- levelup.mp3 — "Heavy Sword Impact" — https://soundza.com/sound/heavy-sword-impact
+- levelup.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- levelup.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1
+- levelup.mp3 — "Cinematic Brass Hit in A Minor" — https://soundza.com/sound/cinematic-brass-hit-in-a-minor
+- levelup.mp3 — "(generated) low male choir chord" — https://soundza.com/g/cmy06opul000l08l5gyks0sea
+- injured.mp3 — "(generated) war drum and low string drone" — https://soundza.com/g/cmy06oskz000u08l5szvsej0g
+- injured.mp3 — "Cinematic Brass Hit in A Minor" — https://soundza.com/sound/cinematic-brass-hit-in-a-minor
+- loot-1.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- loot-1.mp3 — "Gold Coin Pouch Drop" — https://soundza.com/sound/gold-coin-pouch-drop
+- loot-1.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- loot-2.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- loot-2.mp3 — "Gold Coin Pouch Drop" — https://soundza.com/sound/gold-coin-pouch-drop
+- loot-2.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- loot-3.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- loot-3.mp3 — "Gold Coin Pouch Drop" — https://soundza.com/sound/gold-coin-pouch-drop
+- loot-3.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- loot-3.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- loot-4.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- loot-4.mp3 — "Gold Coin Pouch Drop" — https://soundza.com/sound/gold-coin-pouch-drop
+- loot-4.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- loot-4.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- loot-5.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- loot-5.mp3 — "Gold Coin Pouch Drop" — https://soundza.com/sound/gold-coin-pouch-drop
+- loot-5.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- loot-5.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- loot-5.mp3 — "Cinematic Brass Hit in A Minor" — https://soundza.com/sound/cinematic-brass-hit-in-a-minor
+- loot-5.mp3 — "(generated) low male choir chord" — https://soundza.com/g/cmy06opul000l08l5gyks0sea
+- tap.mp3 — "Leather Drop" — https://soundza.com/sound/leather-drop
+- tap.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- door.mp3 — "Heavy Wooden Door Open Close" — https://soundza.com/sound/heavy-wooden-door-open-close
+- cast.mp3 — "Death Magic Spell" — https://soundza.com/sound/death-magic-spell
+- alchemy.mp3 — "(generated) boiling iron cauldron" — https://soundza.com/g/cmy06ouxc000z08l5lf7y8kxq
+- alchemy.mp3 — "Hard Metallic Bell Hit" — https://soundza.com/sound/hard-metallic-bell-hit
+- explode.mp3 — "Large Explosion Boom Deep" — https://soundza.com/sound/large-explosion-boom-deep
+- explode.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- slash.mp3 — "Fast Cable Whoosh" — https://soundza.com/sound/fast-cable-whoosh
+- slash.mp3 — "Sword Slash Hit" — https://soundza.com/sound/sword-slash-hit
+- slash.mp3 — "Heavy Sword Impact" — https://soundza.com/sound/heavy-sword-impact
+- cutin.mp3 — "Fast Cinematic Braam Hit" — https://soundza.com/sound/fast-cinematic-braam-hit
+- cutin.mp3 — "Cinematic Brass Hit in A Minor" — https://soundza.com/sound/cinematic-brass-hit-in-a-minor
+- cutin.mp3 — "Heavy Sword Impact" — https://soundza.com/sound/heavy-sword-impact
+- ignite.mp3 — "Fire Flare Whoosh" — https://soundza.com/sound/fire-flare-whoosh
+- whoosh.mp3 — "Fast Cable Whoosh" — https://soundza.com/sound/fast-cable-whoosh
+- charge.mp3 — "Dark Sci-Fi Charge Up" — https://soundza.com/sound/dark-sci-fi-charge-up
+- fire.mp3 — "Fire Crackle and Flames" — https://soundza.com/sound/fire-crackle-and-flames-002
+- bellows.mp3 — "(generated) forge bellows puff" — https://soundza.com/g/cmxzg0o93001p02rd7nt0r2e5
+- quench.mp3 — "(generated) hot steel into water" — https://soundza.com/g/cmxzg0te6000402lary9wd527
+- knock.mp3 — "Wood Door Knock" — https://soundza.com/sound/wood-door-knock
+- coin.mp3 — "Coins 3" — https://soundza.com/sound/coins-3-1
+- farewell.mp3 — "(generated) harp farewell" — https://soundza.com/g/cmxzg0w48000a02laza77xeof
+- music-shop.mp3 — "Fantasy Choir 1" — https://soundza.com/sound/fantasy-choir-1
+- music-forge.mp3 — "(generated) dark forge theme loop" — https://soundza.com/g/cmy06pjen001908l53aq477mi
+- music-forge.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
+- music-forge.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1

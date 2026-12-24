@@ -1,0 +1,48 @@
+// Made by scripts/hunt-fx.mjs. Do not edit.
+/** Where each piece lies on public/assets/hunt-fx.webp: x, y, width, height. */
+export const PIECES = {
+  'beam': [365, 1542, 72, 220],
+  'fill-boss': [0, 2356, 702, 34],
+  'fill-life': [482, 2272, 702, 34],
+  'fill-low': [0, 2320, 702, 34],
+  'gauge': [0, 2068, 600, 100],
+  'gauge-back': [0, 2272, 480, 46],
+  'gauge-boss': [0, 2170, 600, 100],
+  'gone': [958, 2068, 84, 84],
+  'knob': [997, 1542, 124, 124],
+  'lane': [561, 1542, 64, 152],
+  'lane-go': [976, 1764, 72, 100],
+  'lane-head': [439, 1542, 120, 192],
+  'lane-heat': [1123, 1542, 64, 120],
+  'lock': [761, 1542, 108, 128],
+  'mark': [0, 0, 512, 512],
+  'mark-edge': [514, 514, 512, 512],
+  'mark-heat': [514, 0, 512, 512],
+  'mark-rim': [0, 514, 512, 512],
+  'mark-small': [806, 1028, 256, 256],
+  'mini': [704, 2320, 132, 34],
+  'pause': [1044, 2068, 66, 66],
+  'pip': [602, 2170, 54, 54],
+  'pip-done': [658, 2170, 54, 54],
+  'pip-now': [714, 2170, 54, 54],
+  'plaque': [0, 1764, 840, 150],
+  'plaque-red': [0, 1916, 840, 150],
+  'rail': [838, 2320, 330, 24],
+  'rays': [0, 1028, 512, 512],
+  'rock': [871, 1542, 124, 124],
+  'shot-bog': [602, 2068, 176, 84],
+  'shot-fire': [1020, 1916, 176, 84],
+  'shot-rune': [780, 2068, 176, 84],
+  'shot-venom': [842, 1916, 176, 84],
+  'skull': [842, 1764, 132, 116],
+  'skull-big': [112, 1542, 251, 220],
+  'star': [1050, 1764, 96, 96],
+  'stick': [514, 1028, 290, 290],
+  'tile': [627, 1542, 132, 132],
+  'tip': [1112, 2068, 60, 60],
+  'way': [0, 1542, 110, 220],
+} as const;
+/** The inside of a gauge, from its middle. */
+export const GAUGE = { half: 234, high: 17 };
+/** The radius of a round mark, and half the height of a lane. */
+export const MARK = { r: 236, lane: 60 };
