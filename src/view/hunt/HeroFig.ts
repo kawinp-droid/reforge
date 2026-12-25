@@ -36,9 +36,23 @@ const REST: Partial<Record<WeaponType, [stand: number, run: number]>> = {
 const HELD: [number, number] = [-58, -111];
 /** The second blade points down behind him. */
 const OFF_REST = 152;
-/** The middle of the hand behind him, as parts of the picture. Views not listed here: across from the front hand. */
-const OFF_HAND: Record<Pose, [x: number, y: number]> = {
-  stand: [0.21, 0.73], lunge: [0.25, 0.55], run1: [0.28, 0.6], run2: [0.6, 0.57], run3: [0.41, 0.61], run4: [0.25, 0.61], run5: [0.64, 0.57], run6: [0.32, 0.6],
+/** The middle of his other hand in each picture, as parts of it: where it is drawn, or where the arm goes out of sight. */
+const OFF_HAND: Record<View, Record<Pose, [x: number, y: number]>> = {
+  side: {
+    stand: [0.21, 0.73], lunge: [0.25, 0.55], run1: [0.28, 0.6], run2: [0.6, 0.57], run3: [0.41, 0.61], run4: [0.25, 0.61], run5: [0.64, 0.57], run6: [0.32, 0.6],
+  },
+  front: {
+    stand: [0.23, 0.75], lunge: [0.3, 0.54], run1: [0.09, 0.61], run2: [0.11, 0.61], run3: [0.08, 0.61], run4: [0.19, 0.56], run5: [0.18, 0.56], run6: [0.18, 0.56],
+  },
+  sfront: {
+    stand: [0.22, 0.74], lunge: [0.31, 0.54], run1: [0.23, 0.62], run2: [0.63, 0.58], run3: [0.43, 0.62], run4: [0.24, 0.62], run5: [0.63, 0.58], run6: [0.33, 0.59],
+  },
+  sback: {
+    stand: [0.18, 0.73], lunge: [0.17, 0.55], run1: [0.13, 0.6], run2: [0.21, 0.56], run3: [0.28, 0.57], run4: [0.09, 0.61], run5: [0.19, 0.56], run6: [0.15, 0.61],
+  },
+  back: {
+    stand: [0.17, 0.73], lunge: [0.18, 0.5], run1: [0.1, 0.65], run2: [0.06, 0.67], run3: [0.07, 0.67], run4: [0.07, 0.68], run5: [0.07, 0.7], run6: [0.05, 0.68],
+  },
 };
 
 const { sin, cos, abs, max, min, sign, hypot, floor, PI } = Math;
@@ -56,7 +70,7 @@ function findViews(): Views {
     return Object.fromEntries(POSES.map(p => {
       const key = nameOf(view, p);
       const pic = HUNT_PICS[key]!;
-      const [offX, offY] = view === 'side' ? OFF_HAND[p] : [2 * pic.footX - pic.handX!, pic.handY! + 0.08];
+      const [offX, offY] = OFF_HAND[view][p];
       return [p, { key, fist: `${key}-fist`, pic, offX, offY }];
     })) as Record<Pose, Shot>;
   };
@@ -397,7 +411,11 @@ export class HeroFig {
       const ox = (shot.offX - pic.footX) * pic.w;
       const oy = (shot.offY - pic.footY) * pic.h;
       this.off.setPosition(ox, oy).setAngle(this.offAngle + 45).setScale(long);
-      this.offFist.setPosition(ox, oy).setVisible(!away);
+      // only the side pictures take a second fist: the turned ones have their own hand, and the blade goes under it
+      const turnedView = !flat && view !== 'side';
+      if (turnedView) this.inner.moveBelow<Phaser.GameObjects.GameObject>(this.off, this.pic);
+      else this.inner.moveAbove<Phaser.GameObjects.GameObject>(this.off, this.pic);
+      this.offFist.setPosition(ox, oy).setVisible(!turnedView);
     }
     this.shoulder = hy;
 
