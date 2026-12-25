@@ -1,4 +1,5 @@
 /** What the shop, town and return screens show, worked out from the save. No drawing here. */
+import { heartsOf, xpToLevel } from '../core/expedition';
 import { addXp, xpToNext } from '../core/blessing';
 import { BLESSING, EXPEDITION } from '../core/config';
 import { material } from '../core/data';
@@ -132,14 +133,41 @@ export function discardAll(s: GameState, entries: Return[]): GameState {
   }, s);
 }
 
+/** What a successful trip added: `bond` is 1 only on the first trip after a sale, `xp` 0 where the save keeps none. */
+export interface Gains { xp: number; bond: number; heart: number; level: number; from: number; heartUp: boolean; levelUp: boolean }
+
 /**
- * What a return added to the bond: null unless it was a successful first trip. At a cap the save cannot
- * tell whether anything moved, so no "+1" is claimed there.
+ * What a return added, as far as the save can tell; null for a trip that failed. At the highest level experience
+ * is not kept, so neither it nor a level is claimed there.
  */
-export function gains(r: Return): { heart: number; level: number; heartUp: boolean; levelUp: boolean } | null {
-  if (!r.trip.success || !r.trip.firstTrip) return null;
-  const { hearts, level } = r.adventurer;
-  return { heart: hearts, level, heartUp: hearts < EXPEDITION.maxHearts, levelUp: level < EXPEDITION.maxLevel };
+export function gains(r: Return): Gains | null {
+  if (!r.trip.success || r.trip.lost) return null;
+  const a = r.adventurer;
+  const { level } = a;
+  const capped = level >= EXPEDITION.maxLevel;
+  // walk the trip's experience back to the level they set out with
+  let from = level;
+  for (let xp = a.xp - EXPEDITION.tripXp[r.trip.dungeon]; !capped && xp < 0 && from > 1;) xp += xpToLevel(--from);
+  const bond = r.trip.firstTrip ? 1 : 0;
+  const heart = heartsOf(a);
+  return {
+    xp: capped ? 0 : EXPEDITION.tripXp[r.trip.dungeon], bond, heart, level, from,
+    heartUp: heart > heartsOf({ ...a, bond: a.bond - bond }), levelUp: from < level,
+  };
+}
+
+/** The risk of not coming back, in percent, from which each word is said. */
+export const RISK_AT = { risky: 5, deadly: 20 };
+
+export type RiskWord = 'safe' | 'risky' | 'deadly';
+
+/**
+ * The word and the number shown for a risk of 0-1. The word is read from the number, so they never disagree:
+ * it is rounded down (4.9% is "4, safe"), and a risk that is there at all is never shown as 0.
+ */
+export function riskWord(risk: number): { word: RiskWord; percent: number } {
+  const percent = risk > 0 ? Math.max(1, Math.floor(risk * 100 + 1e-9)) : 0;
+  return { percent, word: percent >= RISK_AT.deadly ? 'deadly' : percent >= RISK_AT.risky ? 'risky' : 'safe' };
 }
 
 /** A weapon's own name; a masterpiece still unnamed goes by its type. */

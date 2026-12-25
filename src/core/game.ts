@@ -1,9 +1,9 @@
 import { grantRiddles } from './alchemy';
 import { XP_MASTERPIECE, XP_NEW_DUNGEON, XP_PAIR, addXp, forgeXp, unlockedTypes } from './blessing';
-import { EXPEDITION, ORDERS, PEDLAR, SAVE_VERSION, SHOP, SHOP_SIZE, TUTORIAL } from './config';
+import { EXPEDITION, ORDERS, PEDLAR, RESTART_GIFT, SAVE_VERSION, SHOP, SHOP_SIZE, STAGE, STAGES, TUTORIAL } from './config';
 import { basePrice, craftStats, findPair, recipeKey, weaponElement } from './craft';
-import { BASE_MATERIALS, DUNGEONS, REAGENTS, dungeon, material, slotOf } from './data';
-import { depart, lossRisk, newAdventurer, settle, successChance } from './expedition';
+import { BASE_MATERIALS, DUNGEONS, QUALITIES, REAGENTS, dungeon, material, slotOf } from './data';
+import { bondFor, depart, heartsOf, lossRisk, newAdventurer, settle, successChance } from './expedition';
 import { qualityFor } from './minigame';
 import { rollOrder } from './orders';
 import { tickPedlar } from './pedlar';
@@ -15,7 +15,6 @@ import type { Adventurer, GameState, Quality, Recipe, Rng, Visitor, Weapon } fro
 
 export type Upgrade = keyof GameState['upgrades'];
 
-const QUALITIES: Quality[] = ['rough', 'normal', 'good', 'superb', 'masterpiece'];
 const LONGEST_TRIP_MS = Math.max(...DUNGEONS.map(d => d.seconds)) * 1000;
 
 const between = (min: number, max: number, rng: Rng): number => min + Math.floor(rng.next() * (max - min + 1));
@@ -32,6 +31,8 @@ export function newGame(now: number, seed: number): GameState {
   const rng = rngFrom(seed);
   const town: Adventurer[] = [];
   for (let id = 1; id <= SHOP.townSize; id++) town.push(newAdventurer(id, startLevel(rng), rng, town));
+  // the tutorial's customer needs no greeting
+  town[0] = { ...town[0], met: true };
   return {
     v: SAVE_VERSION, savedAt: now, syncedAt: null, nextId: SHOP.townSize + 1, lastSeen: now,
     heroName: DEFAULT_HERO, shopName: DEFAULT_SHOP, introDone: false, tutorial: 0,
@@ -43,7 +44,7 @@ export function newGame(now: number, seed: number): GameState {
     town, returned: [], orders: [],
     visitor: { kind: 'adventurer', adventurerId: town[0].id, dungeon: DUNGEONS[0].id, order: null },
     nextVisitorIn: visitorWait(rng),
-    cleared: {}, masterpieces: [], hunt: null, bosses: [], floors: {}, paths: [], guild: null, stories: [], forgeSet: '',
+    cleared: {}, masterpieces: [], hunt: null, bosses: [], floors: {}, paths: [], stage: { n: 1, given: false, levels: false }, finished: false, stories: [], forgeSet: '', restarted: false,
     settings: { music: true, sfx: true },
     shopSize: 1, showcase: [], pedlar: { ms: PEDLAR.firstMs, stall: null, riddles: 0 },
     helpers: noHelpers(),
@@ -60,16 +61,42 @@ export function unlockedDungeons(s: GameState): string[] {
   return open;
 }
 
+/** How deep adventurers go: the latest open dungeon by its stage, the passed ones the deepest. */
+export function depthOf(s: GameState, dungeonId: string): number {
+  const open = unlockedDungeons(s);
+  return STAGE.depth[!s.finished && dungeonId === open[open.length - 1] ? s.stage.n - 1 : 2];
+}
+
+/** The levels the second stage asks, once met, stay met (stages.ts). */
+export function latchLevels(s: GameState): GameState {
+  if (s.finished || s.stage.n !== 2 || s.stage.levels) return s;
+  const open = unlockedDungeons(s);
+  const { people, level } = STAGES[open[open.length - 1]].miniboss;
+  return s.town.filter(a => a.level >= level).length < people ? s : { ...s, stage: { ...s.stage, levels: true } };
+}
+
 /**
- * Whether an adventurer repeats their last dungeon on their own: not with a worn-out weapon, and not
- * once that dungeon has dropped out of the two hardest open ones (they wait to buy something better).
+ * Whether an adventurer repeats their last dungeon on their own: not with a worn-out weapon, not once that dungeon
+ * has dropped out of the two hardest open ones, and never at more than a small risk (they wait to buy something better).
  */
-function goesAlone(s: GameState, a: Adventurer): boolean {
+export function fitToGo(s: GameState, a: Adventurer): boolean {
   if (!a.weapon || !a.lastDungeon) return false;
   const open = unlockedDungeons(s);
-  return open.indexOf(a.lastDungeon) >= open.length - 2
-    && a.weapon.stats.durability - a.weapon.wear >= dungeon(a.lastDungeon).power * EXPEDITION.wearPerPower;
+  const d = dungeon(a.lastDungeon);
+  return open.indexOf(d.id) >= open.length - 2
+    && a.weapon.stats.durability - a.weapon.wear >= d.power * EXPEDITION.wearPerPower
+    && lossRisk(a.weapon, a, d, depthOf(s, d.id)) <= EXPEDITION.safeRisk + 1e-9;
 }
+
+/** Nothing of theirs left to look at, nor of the one lost whose look they have taken over. */
+const seen = (s: GameState, a: Adventurer): boolean =>
+  !s.returned.some(r => r.adventurer.id === a.id || (r.trip.lost && r.adventurer.look === a.look));
+
+/** The greeting has been shown. */
+export const meet = (s: GameState, adventurerId: number): GameState =>
+  s.town.some(a => a.id === adventurerId && !a.met)
+    ? { ...s, town: s.town.map(a => (a.id === adventurerId ? { ...a, met: true } : a)) }
+    : s;
 
 /** The earliest trip end or departure that is due by `now`. */
 function nextDue(s: GameState, now: number, lastSeen: number): { a: Adventurer; at: number } | null {
@@ -77,7 +104,7 @@ function nextDue(s: GameState, now: number, lastSeen: number): { a: Adventurer; 
   for (const a of s.town) {
     let at: number;
     if (a.trip) at = a.trip.endsAt;
-    else if (goesAlone(s, a) && s.returned.filter(r => r.adventurer.id === a.id).length < SHOP.maxUncollected)
+    else if (seen(s, a) && fitToGo(s, a))
       // already rested at the last tick means something held them at the door: they leave now, not in the past
       at = a.restUntil <= lastSeen ? now : a.restUntil;
     else continue;
@@ -94,8 +121,9 @@ function comeHome(s: GameState, a: Adventurer, now: number, rng: Rng): GameState
   if (adventurer) next.town = replace(s.town, adventurer);
   else {
     const rest = s.town.filter(x => x.id !== a.id);
-    next = { ...next, town: [...rest, newAdventurer(s.nextId, startLevel(rng), rng, rest)], nextId: s.nextId + 1 };
+    next = { ...next, town: [...rest, newAdventurer(s.nextId, startLevel(rng), rng, rest, ret!.adventurer)], nextId: s.nextId + 1 };
   }
+  next = latchLevels(next);
   const { dungeon: id, success } = ret!.trip;
   if (!success) return next;
   let levels = 0;
@@ -108,15 +136,26 @@ function comeHome(s: GameState, a: Adventurer, now: number, rng: Rng): GameState
   return grantRiddles(next, levels);
 }
 
+/** One of the two hardest open dungeons, or at times an easier one: the more often, the lower their level is for the hardest. */
+function pickDungeon(s: GameState, a: Adventurer, rng: Rng): string {
+  const open = unlockedDungeons(s);
+  const easier = open.slice(0, -2);
+  if (easier.length) {
+    const short = Math.max(0, STAGES[open[open.length - 1]].miniboss.level - a.level);
+    if (rng.next() < Math.min(EXPEDITION.easierMax, EXPEDITION.easier + EXPEDITION.easierPerLevel * short)) return pick(easier, rng);
+  }
+  return pick(open.slice(-2), rng);
+}
+
 function pickVisitor(s: GameState, now: number, rng: Rng): Visitor {
   if (s.orders.length < ORDERS.max && rng.next() < ORDERS.chance)
     return { kind: 'client', adventurerId: null, dungeon: null, order: rollOrder(s, rng) };
   const special = rollSpecial(s, rng);
   if (special) return special;
-  const waiting = s.town.filter(a => !a.trip && a.restUntil <= now && !goesAlone(s, a));
+  const waiting = s.town.filter(a => !a.trip && a.restUntil <= now && seen(s, a) && !fitToGo(s, a));
   if (!waiting.length) return { kind: 'villager', adventurerId: null, dungeon: null, order: null };
   const a = pick(waiting, rng);
-  return { kind: 'adventurer', adventurerId: a.id, dungeon: pick(unlockedDungeons(s).slice(-2), rng), order: null };
+  return { kind: 'adventurer', adventurerId: a.id, dungeon: pickDungeon(s, a, rng), order: null };
 }
 
 /** A clock that went back must not stretch a trip or a rest. */
@@ -157,7 +196,7 @@ function world(s: GameState, now: number, openMs: number): GameState {
     const { a, at } = due;
     next = a.trip
       ? comeHome(next, a, now, rng)
-      : { ...next, town: replace(next.town, depart(a, dungeon(a.lastDungeon!), at, false, rng)) };
+      : { ...next, town: replace(next.town, depart(a, dungeon(a.lastDungeon!), at, false, rng, undefined, depthOf(next, a.lastDungeon!))) };
   }
   if (next.tutorial >= TUTORIAL.done && !next.visitor && openMs > 0) {
     const left = next.nextVisitorIn - openMs;
@@ -246,7 +285,8 @@ export function offerFor(s: GameState, weaponId: number): { price: number; chanc
   if (!a) return { price: Math.round(price * SHOP.villagerPrice), chance: null, lossRisk: null };
   if (s.tutorial <= TUTORIAL.sell) return { price, chance: 1, lossRisk: 0 };
   const d = dungeon(s.visitor.dungeon!);
-  return { price, chance: successChance(w, a, d), lossRisk: lossRisk(w, a, d) };
+  const depth = depthOf(s, d.id);
+  return { price, chance: successChance(w, a, d, depth), lossRisk: lossRisk(w, a, d, depth) };
 }
 
 export function sell(s: GameState, weaponId: number, now: number): GameState {
@@ -258,7 +298,10 @@ export function sell(s: GameState, weaponId: number, now: number): GameState {
   if (!a) return next;
   const rng = rngFrom(s.seed);
   const sureMs = s.tutorial <= TUTORIAL.sell ? SHOP.tutorialTripMs : undefined;
-  next.town = replace(s.town, depart({ ...a, weapon }, dungeon(s.visitor!.dungeon!), now, true, rng, sureMs));
+  const id = s.visitor!.dungeon!;
+  // the trip goes by the bond as it was when the risk was shown; the sale's own counts from then on
+  const gone = depart({ ...a, weapon }, dungeon(id), now, true, rng, sureMs, depthOf(s, id));
+  next.town = replace(s.town, { ...gone, bond: a.bond + bondFor(weapon, a) });
   next.seed = rng.seed();
   return next;
 }
@@ -274,7 +317,7 @@ export function lootOffer(s: GameState, index: number): { items: { id: string; p
   const entry = s.returned[index];
   const items = (entry?.trip.loot ?? []).map((id, i) => ({
     id,
-    price: i === 0 && entry.adventurer.hearts >= SHOP.freeLootHearts ? 0 : Math.round(SHOP.wholesale[material(id).tier] * SHOP.lootPrice),
+    price: i === 0 && heartsOf(entry.adventurer) >= SHOP.freeLootHearts ? 0 : Math.round(SHOP.wholesale[material(id).tier] * SHOP.lootPrice),
   }));
   items.sort((a, b) => a.price - b.price);
   let total = 0;
@@ -321,6 +364,14 @@ export function rescueReady(s: GameState): boolean {
 
 export const takeRescue = (s: GameState): GameState =>
   rescueReady(s) ? { ...s, materials: addMaterials(s.materials, SHOP.rescueSet) } : s;
+
+/** The gift to a player who had to start over: once. */
+export function takeRestartGift(s: GameState): GameState {
+  if (!s.restarted) return s;
+  const materials = { ...s.materials };
+  for (const [id, n] of Object.entries(RESTART_GIFT.materials)) materials[id] = (materials[id] ?? 0) + n;
+  return { ...s, restarted: false, coins: s.coins + RESTART_GIFT.coins, materials };
+}
 
 export function nameMasterpiece(s: GameState, weaponId: number, name: string): GameState {
   const clean = name.trim();

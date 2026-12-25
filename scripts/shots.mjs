@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import { build, createServer, preview } from 'vite';
 import { playInstall } from './shots-install.mjs';
 import { playMasters } from './shots-masters.mjs';
+import { hunter, playStages } from './shots-stages.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // REFORGE_OUT=<folder>: build and save the pictures there, and leave dist/ and screenshots/ alone
@@ -22,6 +23,13 @@ const started = Date.now();
 // the game's own words, so that buttons are found by what they say
 const loader = await createServer({ root: ROOT, configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false } });
 const { t } = await loader.ssrLoadModule('/src/i18n.ts');
+// and its own numbers, so that a new balance does not break the check
+const config = await loader.ssrLoadModule('/src/core/config.ts');
+const { upgradeCost } = await loader.ssrLoadModule('/src/core/game.ts');
+const { way, inside } = await loader.ssrLoadModule('/src/core/huntMap.ts');
+const { newGame } = await loader.ssrLoadModule('/src/core/game.ts');
+const { HELPERS, SHOP_SIZE, STAGE, STAGES } = config;
+const price = n => n.toLocaleString('en-US');
 await loader.close();
 
 await build({ root: ROOT, logLevel: 'warn', ...target });
@@ -101,7 +109,11 @@ try {
       walk(game.scene.getScene(key).children.list);
       if (!found) return (window.__seen = null);
       const c = found.getBounds();
-      const p = { x: c.centerX, y: c.centerY };
+      // the hunt has a moving camera: what stands on its ground, or is carried along with it, is seen less the scroll
+      let top = found;
+      while (top.parentContainer) top = top.parentContainer;
+      const cam = game.scene.getScene(key).cameras.main;
+      const p = { x: c.centerX - cam.scrollX * top.scrollFactorX, y: c.centerY - cam.scrollY * top.scrollFactorY };
       // the same place for a few frames running
       const last = window.__seen;
       window.__seen = { key: source, ...p, n: last?.key === source && Math.hypot(last.x - p.x, last.y - p.y) < 3 ? last.n + 1 : 0 };
@@ -484,6 +496,8 @@ try {
     armed(40, 40)(x);
     x.floors = {};
     x.bosses = [];
+    x.stories = [];
+    x.stage = { n: 1, given: false, levels: false };
   });
   const gear = (await state()).shelf[0];
   await enterHunt();
@@ -504,57 +518,13 @@ try {
   assert.deepEqual(s.hunt.supplies, ['potion']);
   assert.ok(s.coins < purse, 'the potion is paid for');
   assert.ok(s.hunt.weapon.wear > gear.wear, 'the wear is taken at the door');
-  /** Drags the stick after the nearest monster until that wave of that floor is cleared. */
-  const fight = async (floor, wave, name) => {
-    const rest = await at(360, 1150);
-    const read = () => page.evaluate(() => {
-      const { run } = window.__reforge.game.scene.getScene('Hunt');
-      const h = run.hero;
-      const near = [...run.mobs].sort((a, b) => Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y))[0];
-      return { phase: run.phase, hp: h.hp, x: h.x, y: h.y, to: near && { x: near.x - h.x, y: near.y - h.y } };
-    });
-    await page.waitForFunction(([floor, wave]) => {
-      const { run } = window.__reforge.game.scene.getScene('Hunt');
-      return run.floor === floor && run.wave === wave && run.phase === 'fight';
-    }, [floor, wave]);
-    const from = await read();
-    let walked = 0;
-    let seen = false;
-    await finger('touchStart', rest);
-    // a few steps aside first: a boss that comes to him may fall before he has walked anywhere
-    for (const end = Date.now() + 1500; walked <= 60 && Date.now() < end; ) {
-      // towards the farther wall: the last fight may have left him against one
-      await finger('touchMove', { x: rest.x + (from.x < 360 ? 45 : -45), y: rest.y });
-      await page.waitForTimeout(60);
-      const now = await read();
-      walked = Math.max(walked, Math.hypot(now.x - from.x, now.y - from.y));
-    }
-    for (const end = Date.now() + 90000; Date.now() < end; ) {
-      const now = await read();
-      walked = Math.max(walked, Math.hypot(now.x - from.x, now.y - from.y));
-      if (now.phase === 'clear' || now.phase === 'beaten') break;
-      if (now.to) {
-        const far = Math.hypot(now.to.x, now.to.y) || 1;
-        const k = far > 110 ? 45 / far : 0;
-        await finger('touchMove', { x: rest.x + now.to.x * k, y: rest.y + now.to.y * k });
-        if (name && !seen && far < 150) {
-          seen = true;
-          await shot(name);
-        }
-      }
-      await page.waitForTimeout(60);
-    }
-    await finger('touchEnd');
-    assert.equal((await read()).phase, 'clear', 'the wave was cleared');
-    assert.ok(walked > 60, `he walked where the finger went (${Math.round(walked)})`);
-  };
+  const hunt = hunter({ page, finger, at, way, shot });
   await where('Hunt', t('hunt.floor', { n: 1 }));
   // the name lands a moment after its plaque
   await page.waitForTimeout(350);
   await shot('hunt-floor-start');
-  await fight(1, 1, 'hunt-fight');
-  await fight(1, 2);
-  await fight(1, 3);
+  await hunt.packs(1, 1, { fight: 'hunt-fight' });
+  await hunt.floor(1, { meet: 'hunt-lair' });
   await where('Hunt', t('hunt.clear', { n: 1 }));
   await page.waitForTimeout(300);
   await shot('hunt-floor-cleared');
@@ -568,9 +538,10 @@ try {
   // the name lands a moment after its plaque
   await page.waitForTimeout(350);
   await shot('hunt-floor-2');
-  await fight(2, 1);
+  await hunt.packs(2, 1);
+  await page.waitForTimeout(600);
   const kept = (await state()).hunt.loot;
-  assert.ok(kept.length > 0, 'each cleared wave is saved');
+  assert.ok(kept.length > 0, 'each cleared pack is saved');
   const stored = (await state()).materials;
   // closing the game in the middle brings him home with that loot, once
   await reload();
@@ -582,12 +553,14 @@ try {
   assert.equal(sum(s.materials), sum(stored) + kept.length, 'the loot came home once');
 
   // the way down as it fills, then the boss at the bottom of it
+  const camp = STAGE.floors[1];
   await seed(x => {
     armed(40, 40)(x);
-    x.floors = { meadow: 4 };
+    x.floors = { meadow: camp - 1 };
+    x.stage = { n: 2, given: false, levels: false };
   });
   await enterHunt();
-  await where('HuntPick', t('hunt.map.go', { n: 5 }));
+  await where('HuntPick', t('hunt.map.go', { n: camp }));
   await settled();
   await shot('hunt-map-mid');
   await seed(x => {
@@ -595,13 +568,20 @@ try {
     x.floors = { meadow: 10 };
     x.bosses = ['meadow'];
     x.stories = ['meadow'];
+    x.stage = { n: 3, given: false, levels: false };
   });
   await enterHunt();
-  // the next dungeon has opened and stands chosen; back to the one that is done
-  await tapText('HuntPick', t('dungeon.meadow'));
   await where('HuntPick', t('hunt.map.go', { n: 10 }));
   await settled();
   await shot('hunt-map-done');
+  // the boss alone opens nothing: the next dungeon says what its path still needs
+  assert.deepEqual((await state()).paths, []);
+  await tapText('HuntPick', t('dungeon.mine'));
+  await where('HuntPick', new RegExp(t('hunt.need.weapon')));
+  await page.waitForTimeout(350);
+  await shot('hunt-locked');
+  await page.waitForTimeout(3500);
+  await where('HuntPick', t('hunt.map.go', { n: 10 }));
   await seed(x => {
     armed(200, 400)(x);
     x.floors = { meadow: 9 };
@@ -618,11 +598,7 @@ try {
   // the name lands a moment after its plaque
   await page.waitForTimeout(350);
   await shot('hunt-floor-10');
-  await fight(10, 1);
-  await where('Hunt', t('hunt.boss'));
-  await page.waitForTimeout(300);
-  await shot('hunt-boss-banner');
-  await fight(10, 2, 'hunt-boss');
+  await hunt.floor(10, { meet: 'hunt-boss-banner', fight: 'hunt-fight-10' });
   await where('Hunt', t('hunt.conquered'));
   await page.waitForTimeout(900);
   await shot('hunt-conquered');
@@ -637,6 +613,7 @@ try {
   await seed(x => {
     x.floors = {};
     x.bosses = [];
+    x.stage = { n: 1, given: false, levels: false };
   });
 
   // ---- the six upgrades: material steps, the cauldron's refund and a better tub, short and tall screens ----
@@ -674,7 +651,7 @@ try {
   // short of a material: the dimmed button says what is missing
   await seed(x => Object.assign(x, { coins: 1500 }));
   await toUpgrades();
-  await tapText('Town', t('town.up.cost', { n: '640' }));
+  await tapText('Town', t('town.up.cost', { n: price(upgradeCost('furnace', 4)) }));
   await page.waitForTimeout(400);
   await shot('upgrade-missing');
   // enough of both: bought, and the hammer comes down
@@ -684,7 +661,7 @@ try {
     x.materials.ember = 12;
   });
   await toUpgrades();
-  await tapText('Town', t('town.up.cost', { n: '640' }));
+  await tapText('Town', t('town.up.cost', { n: price(upgradeCost('furnace', 4)) }));
   await page.waitForTimeout(450);
   await shot('upgrade-forged');
   s = await state();
@@ -707,6 +684,37 @@ try {
   // the steps after this one find the game as it was
   await seed(x => Object.assign(x, beforeUpgrades, { savedAt: x.savedAt }));
 
+  // ---- the recipe book over the forge: the pairs, the weapons made before, and one put back in the pot ----
+  step = 'recipes';
+  const beforeBook = await state();
+  await seed(x => {
+    x.blessing.level = 12;
+    x.pairs = x.pairs.length ? x.pairs : ['lava'];
+    x.bestQuality = { 'sword:iron:bone:leather': 'superb', 'bow:iron:bone:oak': 'good', 'axe:iron:bone:leather': 'normal' };
+    Object.assign(x.materials, { iron: 3, bone: 3, leather: 3, oak: 0 });
+  });
+  await nav('Shop', 'forge', 'Forge');
+  const openBook = async tab => {
+    await tapText('Forge', t('recipes.open'));
+    await where('Forge', t('recipes.title'));
+    await settled();
+    await tapText('Forge', t(`recipes.tab.${tab}`));
+    await page.waitForTimeout(500);
+  };
+  await openBook('pairs');
+  await shot('recipes-pairs');
+  await tapText('Forge', t('recipes.tab.made'));
+  await where('Forge', t('recipes.short', { names: t('mat.oak') }));
+  await page.waitForTimeout(400);
+  await shot('recipes-made');
+  await tapText('Forge', t('recipes.use'));
+  await page.waitForTimeout(2600);
+  await shot('recipes-used');
+  assert.deepEqual(held(await state()), [3, 3, 3], 'the book only fills the places');
+  await tapText('Forge', t('forge.start'));
+  await scene('Minigame');
+  await seed(x => Object.assign(x, beforeBook, { savedAt: x.savedAt }));
+
   // ---- the three helpers: their cards and hiring, the cat at the counter, the dwarf at the anvil, the rabbit's load ----
   step = 'helpers';
   const beforeHelpers = await state();
@@ -719,7 +727,7 @@ try {
     ...x,
   });
   const hall = (x, more = {}) => {
-    Object.assign(x, { introDone: true, tutorial: 99, shopSize: 4, coins: 30000, visitor: null, nextVisitorIn: 1e9, orders: [], guild: null, returned: [], shelf: stock(2), showcase: [], helpers: crew() }, more);
+    Object.assign(x, { introDone: true, tutorial: 99, shopSize: 4, coins: 30000, visitor: null, nextVisitorIn: 1e9, orders: [], returned: [], shelf: stock(2), showcase: [], helpers: crew() }, more);
     x.bestQuality = { ...x.bestQuality, 'sword:iron:bone:leather': 'good', 'dagger:iron:bone:leather': 'normal' };
     Object.assign(x.materials, { iron: 9, bone: 9, leather: 9 });
   };
@@ -739,7 +747,7 @@ try {
     await seed(x => hall(x, { shopSize: 3, helpers: crew({ dwarf: idle.dwarf, rabbit: idle.rabbit }) }));
     await toHelpers();
     await shot(`helpers-some${tag}`);
-    await tapText('Town', t('helper.hire', { n: '5,000' }));
+    await tapText('Town', t('helper.hire', { n: price(HELPERS.dwarf.hire) }));
     await page.waitForTimeout(900);
     await shot(`helper-hired${tag}`);
     await tapAt(360, 640);
@@ -828,14 +836,14 @@ try {
   // ---- the bigger shop and its showcase ----
   step = 'bigger shop';
   await seed(x => {
-    x.coins = 4000;
+    x.coins = SHOP_SIZE.costs[0];
     x.tutorial = 99;
   });
   await nav('Shop', 'town', 'Town');
   await tapText('Town', t('town.upgrades'));
   await settled();
   await shot('town-size');
-  await tapText('Town', t('grow.buy', { n: '4,000' }));
+  await tapText('Town', t('grow.buy', { n: price(SHOP_SIZE.costs[0]) }));
   await scene('ShopGrow');
   assert.equal((await state()).shopSize, 2, 'paid before it is shown');
   await page.waitForTimeout(900);
@@ -854,10 +862,19 @@ try {
   await page.waitForTimeout(600);
   await shot('showcase-empty');
 
-  // ---- the path to the next dungeon: the guild's weapon, the camp money, and the way opening ----
+  // ---- the third stage: the guild's weapon, the camp money, and the way to the next dungeon opening ----
   step = 'path';
   const unpathed = await state();
-  await seed(x => Object.assign(x, { tutorial: 99, visitor: null, nextVisitorIn: 100000, orders: [], returned: [], cleared: { meadow: 14 }, bosses: [], paths: [], guild: null, coins: 1200, shelf: [] }));
+  const last = STAGES.meadow.boss;
+  const asked = last.weapon;
+  await seed(x => {
+    // nobody still out: a trip that ends by now would add a clear of its own to the count
+    for (const a of x.town) a.trip = null;
+    Object.assign(x, {
+      tutorial: 99, visitor: null, nextVisitorIn: 100000, orders: [], returned: [], cleared: { meadow: Math.floor(last.trips / 2) }, bosses: [], floors: {}, paths: [],
+      stage: { n: 3, given: false, levels: false }, finished: false, coins: Math.floor(last.cost / 4), shelf: [],
+    });
+  });
   await nav('Shop', 'town', 'Town');
   await tapText('Town', t('town.dungeons'));
   await settled();
@@ -869,11 +886,13 @@ try {
   await shot('path-guild-none');
   await tapText('Town', t('common.close'));
   await seed(x => {
-    const recipe = { type: 'axe', metal: 'iron', core: 'bone', grip: 'leather' };
-    const axe = (quality, power) => ({ id: x.nextId++, recipe, quality, stats: { power, durability: 40, beauty: 10 }, element: null, pair: null, name: null, wear: 0 });
-    // nobody still out: a trip that ends by now would hold one clear back from the count
+    const recipe = { type: asked.type, metal: 'iron', core: 'bone', grip: 'leather' };
+    const made = power => ({ id: x.nextId++, recipe, quality: asked.quality, stats: { power, durability: 40, beauty: 10 }, element: null, pair: null, name: null, wear: 0 });
     for (const a of x.town) a.trip = null;
-    Object.assign(x, { returned: [], cleared: { meadow: 35 }, bosses: ['meadow'], floors: { meadow: 10 }, stories: ['meadow'], coins: 6000, shelf: [axe('normal', 54), axe('good', 68)] });
+    Object.assign(x, {
+      returned: [], cleared: { meadow: last.trips }, bosses: ['meadow'], floors: { meadow: STAGE.floors[2] }, stories: ['meadow'],
+      coins: last.cost + 1500, shelf: [made(asked.power), made(asked.power + 14)],
+    });
   });
   await nav('Shop', 'town', 'Town');
   await tapText('Town', t('town.dungeons'));
@@ -883,14 +902,14 @@ try {
   await page.waitForTimeout(500);
   await shot('path-guild-pick');
   await tapText('Town', t('guild.confirm'));
-  await page.waitForFunction(() => window.__reforge.getState().guild === 'mine');
+  await page.waitForFunction(() => window.__reforge.getState().stage.given);
   assert.equal((await state()).shelf.length, 1, 'the guild keeps one weapon');
   await page.waitForTimeout(2300);
   await shot('path-ready');
-  await tapText('Town', t('path.open', { n: 4500 }));
+  await tapText('Town', t('path.open', { n: last.cost }));
   await scene('PathOpen');
   s = await state();
-  assert.deepEqual([s.paths, s.coins, s.guild], [['mine'], 1500, null], 'paid and opened before it is shown');
+  assert.deepEqual([s.paths, s.coins, s.stage], [['mine'], 1500, { n: 1, given: false, levels: false }], 'paid and opened before it is shown');
   assert.equal(s.alchemy.riddles.length, unpathed.alchemy.riddles.length + 1, 'one riddle with the new dungeon');
   await page.waitForTimeout(1150);
   await shot('path-chains');
@@ -1026,6 +1045,9 @@ try {
     p.on('request', r => requests.push(r.url()));
   };
   const masters = await playMasters({ browser, url: GAME, blank: `${BASE}icons/icon-192.png`, key: SAVE_KEY, save: await state(), t, watch });
+  step = 'the stages';
+  // from a new game of their own: what the run above has left its adventurers holding would send them off on their own
+  masters.push(...await playStages({ browser, url: GAME, blank: `${BASE}icons/icon-192.png`, key: SAVE_KEY, save: newGame(Date.now(), 7), t, config, way, inside, watch }));
   step = 'the offer to install';
   masters.push(...await playInstall({ browser, url: GAME, save: await state(), t, watch }));
   for (const { name, png } of masters) writeFileSync(`${SHOTS}/${String(++shots).padStart(2, '0')}-${name}.png`, png);
@@ -1117,7 +1139,7 @@ try {
   assert.deepEqual(requests.filter(u => /^https?:/.test(u) && !u.startsWith(`http://127.0.0.1:${port}/`)), [], 'no outside requests');
   assert.deepEqual([...kinds].sort(), ['draw', 'heavy', 'rush', 'tap'], 'every kind of blow was played');
   // someone who first calls while there is no network: their poses cannot load and the old portrait stands in
-  const stranger = e => /^console \[(offline|after offline).*ERR_\w+ \S+\/assets\/(adv|villager)-\d-\w+(-fist)?\.webp/.test(e);
+  const stranger = e => /^console \[(offline|after offline).*ERR_\w+ \S+\/assets\/(adv|villager)-\d+-\w+(-fist)?\.webp/.test(e);
   assert.deepEqual(errors.filter(e => !stranger(e)), [], 'no console or page errors');
   console.log(`play check passed: ${shots} screenshots, ${cached.length} cached files, ${Math.round((Date.now() - started) / 1000)} s`);
 } catch (e) {

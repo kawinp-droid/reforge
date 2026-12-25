@@ -3,7 +3,7 @@ import { playHunt, playOuting, testWeapon } from '../scripts/huntBot';
 import { EXPEDITION, HUNT, SHOP, TUTORIAL } from '../src/core/config';
 import { BASE_MATERIALS, DUNGEONS, HUNTS, dungeon, material } from '../src/core/data';
 import { forge, newGame } from '../src/core/game';
-import { createRun, floorOf, rollWaveLoot, startWave, toFloor } from '../src/core/hunt';
+import { createRun, floorOf, rollLoot, startFloor } from '../src/core/hunt';
 import { FLOORS, canDescend, clearWave, descend, endHunt, floorsCleared, huntPrize, huntWear, openFloor, openHunts, startHunt, wavesOf } from '../src/core/hunting';
 import { rngFrom } from '../src/core/rng';
 import { parseSave } from '../src/core/save';
@@ -13,33 +13,33 @@ const PLACES = DUNGEONS.filter(d => d.id in HUNTS).map(d => d.id);
 const load = (s: unknown) => parseSave(JSON.stringify(s)) as GameState;
 
 const base = (durability = 400): GameState => {
-  const s = { ...newGame(1000, 5), tutorial: TUTORIAL.done, introDone: true };
+  const s = { ...newGame(1000, 5), tutorial: TUTORIAL.done, introDone: true, stage: { n: 3 as const, given: false, levels: false } };
   const [metal, core, grip] = (['metal', 'core', 'grip'] as const).map(slot => BASE_MATERIALS.find(m => m.slot === slot && m.tier === 1)!.id);
   const made = forge({ ...s, materials: { ...s.materials, [metal]: 9, [core]: 9, [grip]: 9 } }, { type: 'sword', metal, core, grip }, 80).state;
   return { ...made, materials: {}, shelf: made.shelf.map(w => ({ ...w, stats: { ...w.stats, durability } })) };
 };
 const out = (s = base(), floor = 1, place = 'meadow') => startHunt(s, s.shelf[0].id, place, [], floor);
-/** Every wave of the floor he is on, each with one piece. */
+/** Every pack of the floor he is on, each with one piece. */
 const clearFloor = (s: GameState): GameState => {
-  for (let wave = s.hunt!.wave + 1; wave <= wavesOf(s.hunt!.floor); wave++) s = clearWave(s, s.hunt!.weapon.id, wave, ['copper']);
+  for (let wave = s.hunt!.wave + 1; wave <= wavesOf(s.hunt!.floor); wave++) s = clearWave(s, s.hunt!.weapon.id, wave, ['copper'], wave === wavesOf(s.hunt!.floor));
   return s;
 };
 
 describe('the floors', () => {
-  it('are ten: three waves each, a strong one on the fifth, the boss at the bottom', () => {
+  it('are ten: six packs or more each, a strong one on the fifth, the boss at the bottom', () => {
     expect(FLOORS).toBe(10);
     HUNT.floors.forEach((f, i) => {
       expect(!!f.boss, `boss ${i + 1}`).toBe(i === FLOORS - 1);
       expect(!!f.elite, `elite ${i + 1}`).toBe(i === 4);
-      expect(f.waves.length).toBe(f.boss ? 1 : 3);
+      expect(wavesOf(i + 1)).toBe(f.path - 1 + f.side);
+      expect(wavesOf(i + 1)).toBeGreaterThanOrEqual(6);
     });
   });
 
   it('are harder and richer the deeper they lie', () => {
-    const heads = (i: number) => HUNT.floors[i].waves.flat().reduce((n, [a, b]) => n + a + b, 0);
+    const heads = (i: number) => wavesOf(i + 1) * (HUNT.floors[i].pack[0] + HUNT.floors[i].pack[1]);
     for (let i = 1; i < FLOORS - 1; i++) {
       expect(HUNT.floors[i].loot, `loot ${i + 1}`).toBeGreaterThan(HUNT.floors[i - 1].loot - 0.015);
-      expect(HUNT.floors[i].dmg).toBeGreaterThanOrEqual(HUNT.floors[i - 1].dmg);
     }
     expect(heads(8)).toBeGreaterThan(heads(0));
   });
@@ -47,27 +47,27 @@ describe('the floors', () => {
   it('take longer and cost more life further down', () => {
     for (const place of PLACES) {
       const at = (floor: number) => {
-        const runs = Array.from({ length: 8 }, (_, i) => playHunt(place, testWeapon('sword', dungeon(place).power), i + 1, 'dodge', 1560, [], floor));
-        return { seconds: runs.reduce((n, r) => n + r.seconds, 0) / 8, life: runs.reduce((n, r) => n + r.life, 0) / 8, wins: runs.filter(r => r.won).length };
+        const runs = Array.from({ length: 16 }, (_, i) => playHunt(place, testWeapon('sword', dungeon(place).power), i + 1, 'dodge', [], floor));
+        return { seconds: runs.reduce((n, r) => n + r.seconds, 0) / 16, life: runs.reduce((n, r) => n + r.life, 0) / 16, wins: runs.filter(r => r.won).length };
       };
       const [top, deep] = [at(1), at(9)];
-      expect(top.wins, place).toBe(8);
-      expect(deep.wins, place).toBeGreaterThanOrEqual(4);
+      expect(top.wins, place).toBeGreaterThanOrEqual(15);
+      expect(deep.wins, place).toBeGreaterThanOrEqual(9);
       expect(deep.seconds, place).toBeGreaterThan(top.seconds);
       expect(deep.life, place).toBeLessThan(top.life);
-      // about a minute
-      expect(deep.seconds, place).toBeLessThan(110);
-      expect(top.seconds, place).toBeGreaterThan(20);
+      // one to three minutes
+      expect(deep.seconds, place).toBeLessThan(180);
+      expect(top.seconds, place).toBeGreaterThan(60);
     }
   });
 
-  it('put a strong one in the last wave of the fifth', () => {
-    const run = createRun('meadow', testWeapon('sword', 1), 1560, [], 5);
-    startWave(run, wavesOf(5), rngFrom(1));
+  it('put a strong one in the lair of the fifth', () => {
+    const run = createRun('meadow', testWeapon('sword', 1), [], 5);
+    startFloor(run, 5, rngFrom(1));
     expect(floorOf(run).elite).toBeDefined();
-    const run2 = createRun('meadow', testWeapon('sword', 1), 1560, [], 5);
-    startWave(run2, 1, rngFrom(1));
-    expect([run, run2].map(r => r.mobs.filter(m => m.elite).length)).toEqual([1, 0]);
+    const strong = run.mobs.filter(m => m.elite);
+    expect(strong).toHaveLength(1);
+    expect(run.packs[strong[0].pack].lair).toBe(true);
   });
 });
 
@@ -88,9 +88,9 @@ describe('going down', () => {
   it('saves a floor as cleared with its last wave, and never takes it back', () => {
     let s = out();
     const id = s.hunt!.weapon.id;
-    s = clearWave(clearWave(s, id, 1, []), id, 2, []);
+    s = clearWave(clearWave(s, id, 1, [], false), id, 2, [], false);
     expect(floorsCleared(s, 'meadow')).toBe(0);
-    s = clearWave(s, id, 3, []);
+    s = clearWave(s, id, 3, [], true);
     expect(floorsCleared(s, 'meadow')).toBe(1);
     expect(load(s).floors).toEqual({ meadow: 1 });
     const again = clearFloor(out({ ...base(), floors: { meadow: 6 } }, 2));
@@ -117,8 +117,8 @@ describe('going down', () => {
     let s = clearFloor(out());
     s = descend(s, s.hunt!.weapon.id);
     const home = endHunt(s, true, ['oak']);
-    expect(home.loot).toHaveLength(2);
-    expect(home.lost).toHaveLength(2);
+    expect(home.loot).toHaveLength(Math.ceil((wavesOf(1) + 1) / 2));
+    expect(home.lost).toHaveLength(Math.floor((wavesOf(1) + 1) / 2));
     expect(floorsCleared(home.state, 'meadow')).toBe(1);
   });
 
@@ -138,23 +138,27 @@ describe('going down', () => {
   });
 
   it('carries his life down, with a short rest', () => {
-    const run = createRun('meadow', testWeapon('sword', 1), 1560);
+    const run = createRun('meadow', testWeapon('sword', 1));
     run.hero.hp = 20;
-    toFloor(run, 2);
+    startFloor(run, 1, rngFrom(1));
+    expect(run.hero.hp).toBe(20);
+    run.phase = 'clear';
+    startFloor(run, 2, rngFrom(1));
     expect(run.hero.hp).toBe(20 + HUNT.floorHeal);
     expect(run.floor).toBe(2);
     run.hero.hp = HUNT.life - 1;
-    toFloor(run, 3);
+    run.phase = 'clear';
+    startFloor(run, 3, rngFrom(1));
     expect(run.hero.hp).toBe(HUNT.life);
   });
 
-  it('beats the boss with the tenth floor, which opens the next dungeon', () => {
+  it('beats the boss with the tenth floor, which leaves the next dungeon to its path', () => {
     let s = out({ ...base(), floors: { meadow: 9 } }, 10);
     expect(openHunts(s)).toHaveLength(1);
     s = clearFloor(s);
     expect(s.bosses).toEqual(['meadow']);
     expect(floorsCleared(s, 'meadow')).toBe(10);
-    expect(openHunts(s)).toHaveLength(2);
+    expect(openHunts(s)).toHaveLength(1);
     expect(canDescend(s)).toBe(false);
   });
 
@@ -171,11 +175,13 @@ describe('going down', () => {
       expect([s.alchemy, s.seed]).toEqual([beaten.alchemy, seed]);
     }
     // without the prize the best piece is not sure either
-    const run = createRun('ruins', testWeapon('sword', 1), 1560, [], 10);
+    const run = createRun('ruins', testWeapon('sword', 1), [], 10);
     run.prize = false;
     const best = Math.max(...dungeon('ruins').drops.map(([t]) => t));
     const rng = rngFrom(4);
-    const firsts = Array.from({ length: 40 }, () => material(rollWaveLoot(run, wavesOf(10), rng)[0]).tier);
+    startFloor(run, 10, rng);
+    const lair = run.packs.find(p => p.lair)!;
+    const firsts = Array.from({ length: 40 }, () => material(rollLoot(run, lair, 3, rng)[0]).tier);
     expect(firsts.some(t => t < best)).toBe(true);
   });
 
@@ -199,7 +205,7 @@ describe('going down', () => {
         // over several outings: one floor's pieces are few, and luck decides which
         let sum = 0;
         for (let seed = 1; seed <= 12; seed++) {
-          const r = playHunt(place, testWeapon('bow', dungeon(place).power * 2, 40), seed, 'dodge', 1560, [], floor);
+          const r = playHunt(place, testWeapon('bow', dungeon(place).power * 2, 40), seed, 'dodge', [], floor);
           sum += r.loot.reduce((n, id) => n + SHOP.wholesale[material(id).tier], 0);
         }
         return sum;

@@ -3,7 +3,7 @@ import { HEADS, headSquare } from '../src/view/heads';
 
 describe('portrait squares', () => {
   it('has a head for every adventurer, well and hurt', () => {
-    for (let n = 1; n <= 8; n++) for (const mood of ['ok', 'hurt']) expect(HEADS[`adv-${n}-${mood}`]).toBeDefined();
+    for (let n = 1; n <= 12; n++) for (const mood of ['ok', 'hurt']) expect(HEADS[`adv-${n}-${mood}`]).toBeDefined();
   });
 
   it('shows each head whole, in the middle, with room below the chin', () => {

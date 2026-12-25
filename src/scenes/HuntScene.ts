@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
 import { HUNT } from '../core/config';
 import { material } from '../core/data';
-import { type HuntEvent, type HuntRun, type Mark, STEP, createRun, floorOf, onBoss, startWave, step, toFloor } from '../core/hunt';
-import { FLOORS, clearWave, descend, endHunt, huntBreaks, huntPrize, huntWear, openHunts, startHunt, wavesOf } from '../core/hunting';
+import { type HuntEvent, type HuntRun, type Mark, STEP, beginLair, createRun, floorOf, onBoss, startFloor, step } from '../core/hunt';
+import { FLOORS, canDescend, clearWave, descend, endHunt, huntBreaks, huntPrize, huntWear, startHunt } from '../core/hunting';
+import { way } from '../core/huntMap';
+import { stageStatus } from '../core/stages';
 import { rngFrom } from '../core/rng';
 import type { Rng, Supply, Weapon } from '../core/types';
 import { t } from '../i18n';
@@ -11,10 +13,14 @@ import { ELEMENT_COLOR, ENERGY_FX, TIER_COLOR, art, fit, lazyArt, weaponPic } fr
 import { readFlag, writeFlag } from '../view/flags';
 import { Fx } from '../view/fx/Fx';
 import { type Palette, paletteOf } from '../view/fx/palette';
+import { Barrier } from '../view/hunt/Barrier';
+import { GroundMap } from '../view/hunt/GroundMap';
 import { HeroFig } from '../view/hunt/HeroFig';
 import { Hud } from '../view/hunt/Hud';
+import { Meeting } from '../view/hunt/Meeting';
 import { MobFig } from '../view/hunt/MobFig';
-import { Scenery, towards } from '../view/hunt/Scenery';
+import { Props } from '../view/hunt/props';
+import { Scenery, WIDE, towards } from '../view/hunt/Scenery';
 import { HUNT_LOOKS, SHOT_TINT, huntKeys } from '../view/hunt/looks';
 import { cutPieces, piece } from '../view/hunt/pieces';
 import { stairsDown } from '../view/hunt/stairs';
@@ -30,6 +36,14 @@ const HINTED = 'hunt.hinted';
 const TILT = HUNT.tilt;
 /** At most this many steps in one frame: a phone that stalls slows down rather than jumps. */
 const MAX_STEPS = 4;
+/** Milliseconds of a frame for painting the ground: more while the floor's name hides the work. */
+const PAINT = { opening: 9, walking: 3 };
+/** Where he stands on the screen, from the top. */
+const EYE = 0.54;
+/** How far the camera looks ahead of him. */
+const AHEAD = 90;
+/** Seconds without a fight before the arrow shows the nearest pack. */
+const LOST = 9;
 
 /** The hunt itself. The rules run in src/core/hunt.ts; this draws them and passes on where the thumb points. */
 export class HuntScene extends Phaser.Scene {
@@ -45,17 +59,27 @@ export class HuntScene extends Phaser.Scene {
   private palette!: Palette;
   private mobs = new Map<number, MobFig>();
   private leaving: MobFig[] = [];
-  private input$ = { dx: 0, dy: 0 };
+  private input$ = { dx: 0, dy: 0, roll: false };
   private owed = 0;
   private held = true;
   private board: Phaser.GameObjects.Container | null = null;
   private over = false;
-  private swings = 0;
   private heard: Partial<Record<SfxName, number>> = {};
   private riddles = 0;
-  private opened: string[] = [];
+  /** Whether this place's boss had fallen before he went out. */
+  private bossDown = false;
+  /** The deepest floor cleared here before this hunt. */
+  private floorWas = 0;
   private startFloor = 1;
-  private ground!: Phaser.GameObjects.Image;
+  private ground!: GroundMap;
+  private barrier: Barrier | null = null;
+  private meeting: Meeting | null = null;
+  /** The floor's name is on the screen and its ground is being painted behind it. */
+  private opening: { left: number; cover: Phaser.GameObjects.Rectangle | null } | null = null;
+  /** The middle of the camera, and what it looks ahead. */
+  private cam = { x: 0, y: 0, ax: 0, ay: 0 };
+  private quiet = 0;
+  private toldSealed = 0;
 
   constructor() {
     super('Hunt');
@@ -86,34 +110,37 @@ export class HuntScene extends Phaser.Scene {
     const hunt = after.hunt;
     if (after === before || !hunt || hunt.weapon.id !== this.weaponId) return void this.scene.start('HuntPick');
 
-    const { width, height } = this.scale;
     this.mobs.clear();
     this.leaving = [];
     this.heard = {};
     this.board = null;
     this.over = false;
-    this.owed = this.swings = 0;
+    this.meeting = null;
+    this.barrier = null;
+    this.opening = null;
+    this.owed = 0;
     this.riddles = before.alchemy.riddles.length;
-    this.opened = openHunts(before);
+    this.bossDown = before.bosses.includes(this.place);
+    this.floorWas = before.floors[this.place] ?? 0;
     this.palette = paletteOf(hunt.weapon.element);
     this.rng = rngFrom(Math.floor(Math.random() * 2 ** 32));
-    this.run = createRun(this.place, hunt.weapon, height, hunt.supplies, hunt.floor, getState().upgrades.bag);
+    this.run = createRun(this.place, hunt.weapon, hunt.supplies, hunt.floor, getState().upgrades.bag);
     this.run.prize = huntPrize(after);
     makeHuntTextures(this);
     cutPieces(this);
-    const look = HUNT_LOOKS[this.place];
-    // laid as the rules measure it, a little larger so that a shake never shows its edge
-    this.ground = this.add.image(width / 2, height / 2, art(`${look.pic}-ground`)).setDisplaySize(Math.max(720, (height * 9) / 16) * 1.05, Math.max(1280, height) * 1.05).setDepth(0);
-    this.shade(hunt.floor);
+    this.ground = new GroundMap(this, new Props(this, this.place), calm());
     this.fx = new Fx(this, 30, 2.6);
     this.scenery = new Scenery(this, this.palette);
     this.hero = new HeroFig(this, hunt.weapon, this.fx, this.palette);
     this.hud = new Hud(this, t(`hunt.boss.${this.place}`), readFlag(HINTED) ? '' : t('hunt.hint'), () => this.pause(), () => this.pause());
     this.hud.carry(hunt.supplies);
     this.fx.pin(this.hud.root);
-    this.hero.update(this.run, 0);
     music('forge');
     sfx('door');
+    this.input.on('pointerdown', (_p: Phaser.Input.Pointer, over: unknown[]) => {
+      if (this.meeting && !over.length && !this.board) this.meeting.tap();
+    });
+    onShutdown(this, () => this.ground.destroy());
 
     const hidden = () => {
       if (document.hidden) this.pause();
@@ -124,40 +151,149 @@ export class HuntScene extends Phaser.Scene {
     onShutdown(this, onChange(s => {
       if (!this.over && s.hunt?.weapon.id !== this.weaponId) this.scene.start('Shop');
     }));
-    this.next(1);
+    this.lay(hunt.floor);
+    this.name();
   }
 
   /** Deeper is darker. */
-  private shade(floor: number): void {
+  private shade(floor: number): number {
     const dim = Phaser.Display.Color.IntegerToColor(HUNT_LOOKS[this.place].dim ?? 0xffffff);
-    const k = 1 - (floor - 1) * 0.035;
-    this.ground.setTint(Phaser.Display.Color.GetColor(dim.red * k, dim.green * k, dim.blue * k));
+    const k = 1 - (floor - 1) * 0.018;
+    return Phaser.Display.Color.GetColor(dim.red * k, dim.green * k, dim.blue * k);
   }
 
-  /** The words of the wave, then the wave. The first of a floor names the floor. */
-  private next(wave: number): void {
-    if (this.over) return;
+  /** A new floor under his feet; black until its ground is there. */
+  private lay(floor: number): void {
+    const { run } = this;
+    for (const f of [...this.mobs.values(), ...this.leaving]) f.destroy();
+    this.mobs.clear();
+    this.leaving = [];
+    startFloor(run, floor, this.rng);
+    run.events.length = 0;
+    this.ground.load(run.map, Math.floor(this.rng.next() * 1e9), this.shade(floor));
+    this.barrier?.destroy();
+    this.barrier = new Barrier(this, run.map, HUNT_LOOKS[this.place].glow);
+    this.scenery.clear();
+    this.hero.update(run, 0);
+    this.quiet = LOST - 4;
+    this.toldSealed = 0;
+    this.look(0, true);
+  }
+
+  /** The floor's name, long enough to paint the first ground behind it. */
+  private name(cover: Phaser.GameObjects.Rectangle | null = null): void {
+    const { width, height } = this.scale;
     this.held = true;
-    const f = floorOf(this.run);
-    const boss = !!f.boss && wave > f.waves.length;
-    const elite = !!f.elite && wave === f.waves.length;
-    if (boss) this.banner(t(`hunt.boss.${this.place}`), t('hunt.boss'), 'boss');
-    else if (elite) this.banner(t('hunt.elite'), t('hunt.elite.line'), 'boss');
-    else if (wave === 1) this.banner(t('hunt.floor', { n: this.run.floor }), t(`hunt.twist.${f.twist}`), 'floor');
-    else this.banner(t('hunt.wave', { n: wave }), '', 'wave');
-    const big = boss || elite;
-    sfx(big ? 'cutin' : 'whoosh');
-    this.time.delayedCall(big || wave === 1 ? 1000 : 650, () => {
-      if (this.over) return;
-      this.held = false;
-      startWave(this.run, wave, this.rng);
-      this.handle(this.run.events.splice(0));
-      if (boss) this.time.delayedCall(400, () => {
-        this.play('impact');
-        const m = this.run.mobs.find(o => o.is === 'boss');
-        if (m) this.scenery.scar(m.x, m.y, 260);
-      });
-    });
+    this.opening = { left: 1.05, cover: cover ?? this.add.rectangle(width / 2, height / 2, width * 1.3, height * 1.3, 0x05030a).setScrollFactor(0).setDepth(46) };
+    this.banner(t('hunt.floor', { n: this.run.floor }), t(`hunt.twist.${floorOf(this.run).twist}`), 'floor');
+    sfx('whoosh');
+  }
+
+  /** What the camera shows, in the world. */
+  private get view(): { x: number; y: number; w: number; h: number } {
+    return { ...this.fx.follow, w: this.scale.width, h: this.scale.height };
+  }
+
+  /** The camera goes after him, a little ahead of him; in a lair it leans to its middle, in the scene of the lair to its master. */
+  private look(dt: number, now = false): void {
+    const { run, cam } = this;
+    const { hero, map } = run;
+    const { width, height } = this.scale;
+    const go = (rate: number) => (now ? 1 : 1 - Math.exp(-dt * rate));
+    const [vx, vy] = [Phaser.Math.Clamp(hero.vx / HUNT.speed, -1, 1), Phaser.Math.Clamp(hero.vy / HUNT.speed, -1, 1)];
+    cam.ax += (vx * AHEAD - cam.ax) * go(1.8);
+    cam.ay += (vy * AHEAD * TILT - cam.ay) * go(1.8);
+    let [x, y] = [hero.x + cam.ax, hero.y * TILT + cam.ay];
+    if (run.locked) {
+      const lair = map.rooms[map.lair]!;
+      x += (lair.x - x) * 0.25;
+      y += (lair.y * TILT - y) * 0.25;
+    }
+    cam.x += (x - cam.x) * go(5.5);
+    cam.y += (y - cam.y) * go(5.5);
+    [x, y] = [cam.x, cam.y];
+    const { meeting } = this;
+    if (meeting && this.met) {
+      const p = this.met.middle();
+      x += (p.x - x) * meeting.look;
+      y += (p.y + 60 - y) * meeting.look;
+    }
+    const clamp = Phaser.Math.Clamp;
+    // some dark rock beyond the edge, so that nothing happens under the gauges or under the thumb
+    this.fx.follow.x = clamp(x - width / 2, -60, map.w + 60 - width);
+    this.fx.follow.y = clamp(y - height * EYE, -height * 0.32, map.h * TILT + height * 0.12 - height);
+  }
+
+  /** The master of the lair he has just met. */
+  private met: MobFig | undefined;
+
+  /** The figure of a monster is made when he comes near, at most one a frame. */
+  private figures(): void {
+    const v = this.view;
+    const far = (m: HuntRun['mobs'][number]) => Math.max(v.x - m.x, m.x - v.x - v.w, v.y - m.y * TILT, m.y * TILT - v.y - v.h);
+    let best: HuntRun['mobs'][number] | null = null;
+    for (const m of this.run.mobs) if (m.hp > 0 && !this.mobs.has(m.id) && far(m) < 420 && (!best || far(m) < far(best))) best = m;
+    if (best) this.figure(best);
+  }
+
+  private figure(mob: HuntRun['mobs'][number]): MobFig {
+    const look = HUNT_LOOKS[this.place];
+    const f = this.mobs.get(mob.id) ?? new MobFig(this, mob, `${look.pic}-${mob.is}`, look.mobs[mob.is], this.fx);
+    this.mobs.set(mob.id, f);
+    return f;
+  }
+
+  /** The lair closes behind him and its master shows itself; the rules wait until that is over. */
+  private meet(id: number): void {
+    const { run } = this;
+    const mob = run.mobs.find(m => m.id === id);
+    const f = floorOf(run);
+    const [name, under] = f.boss ? [t(`hunt.boss.${this.place}`), t('hunt.boss')] : f.elite ? [t('hunt.elite'), t('hunt.elite.line')] : [t('hunt.lair.guards'), t('hunt.floor', { n: run.floor })];
+    this.held = true;
+    this.met = mob && this.figure(mob);
+    this.hud.cinema(true);
+    this.meeting = new Meeting(this, this.fx, this.met, name, under, !!f.boss || !!f.elite);
+  }
+
+  private fightLair(): void {
+    this.meeting = null;
+    this.hud.cinema(false);
+    beginLair(this.run);
+    this.held = false;
+    this.play('impact');
+    if (this.met?.boss) this.scenery.scar(this.met.mob.x, this.met.mob.y, 260);
+  }
+
+  /** Which way the arrow at the edge points: to the open lair, or to a pack when he has seen none for a while. */
+  private lead(dt: number): void {
+    const { run } = this;
+    const { hero, map } = run;
+    this.quiet = run.packs.some(p => p.awake && !p.cleared) ? 0 : this.quiet + dt;
+    const v = this.view;
+    const shown = (x: number, y: number) => x > v.x + 60 && x < v.x + v.w - 60 && y * TILT > v.y + 200 && y * TILT < v.y + v.h - 200;
+    let to: { x: number; y: number } | null = null;
+    const open = !run.sealed && !run.locked;
+    if (run.phase === 'fight' && !this.held) {
+      if (open && this.quiet > 0.6) to = map.rooms[map.lair]!;
+      else if (run.sealed && this.quiet > LOST) {
+        const far = (id: number) => Math.hypot(map.rooms[id]!.x - hero.x, map.rooms[id]!.y - hero.y);
+        const next = run.packs.filter(p => !p.cleared && !p.lair).sort((a, b) => far(a.room) - far(b.room))[0];
+        to = next ? map.rooms[next.room]! : null;
+      }
+    }
+    if (!to || shown(to.x, to.y)) return this.hud.lead(null, open);
+    const next = way(map, hero, to);
+    this.hud.lead(Math.atan2((next.y - hero.y) * TILT, next.x - hero.x), open);
+  }
+
+  /** He stands before the closed lair: why it does not open. */
+  private sealed(dt: number): void {
+    const { run, barrier } = this;
+    this.toldSealed -= dt;
+    if (!run.sealed || this.toldSealed > 0 || !barrier || Math.hypot(run.hero.x - barrier.at.x, run.hero.y - barrier.at.y) > 170) return;
+    this.toldSealed = 4;
+    this.word(barrier.at.x, barrier.at.y * TILT - 170, t('hunt.lair.sealed', { n: run.need - run.cleared }), INK.gold, 34, 1700);
+    this.play('tap');
   }
 
   /** The plaque that names what comes; a boss or a strong one comes with a dark sky, a skull and red light. */
@@ -166,7 +302,7 @@ export class HuntScene extends Phaser.Scene {
     const y = height * 0.4;
     const boss = style === 'boss';
     const stay = style === 'wave' ? 720 : 1000;
-    const dark = this.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, boss ? 0x1a0208 : C.ink, boss ? 0.62 : style === 'floor' ? 0.45 : 0.25).setDepth(47);
+    const dark = this.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, boss ? 0x1a0208 : C.ink, boss ? 0.62 : style === 'floor' ? 0.45 : 0.25).setScrollFactor(0).setDepth(47);
     const rays = piece(this, 0, boss ? -60 : 0, 'rays', boss ? 1.9 : style === 'floor' ? 1.7 : 1.3).setBlendMode('ADD').setTint(boss ? 0xff2a18 : style === 'floor' ? HUNT_LOOKS[this.place].glow : 0xffc040).setAlpha(boss ? 0.75 : 0.45);
     const plaque = piece(this, 0, 0, boss ? 'plaque-red' : 'plaque', boss ? 0.84 : style === 'floor' ? 0.78 : 0.62);
     const name = fitText(txt(this, 0, 0, title, boss ? 52 : style === 'floor' ? 60 : 46, boss ? INK.white : INK.gold, { weight: 700, stroke: true }), boss ? 540 : 400);
@@ -175,6 +311,7 @@ export class HuntScene extends Phaser.Scene {
     const line = under ? txt(this, 0, boss ? 84 : 96, under, 40, boss ? '#ffb0a0' : INK.cream, { weight: 700, stroke: true }) : null;
     if (skull) box.add(skull);
     if (line) box.add(line);
+    box.setScrollFactor(0, 0, true);
     const gone = () => [box, dark].forEach(o => o.destroy());
     if (calm()) return void this.time.delayedCall(stay, gone);
     this.tweens.add({ targets: rays, angle: 50, duration: stay + 400 });
@@ -182,7 +319,7 @@ export class HuntScene extends Phaser.Scene {
     plaque.setScale(0.1, plaque.scaleY);
     this.tweens.add({ targets: plaque, scaleX: plaque.scaleY, duration: 260, ease: 'Back.easeOut' });
     this.tweens.add({ targets: name, scale: { from: name.scale * 2, to: name.scale }, alpha: { from: 0, to: 1 }, delay: 110, duration: 170, ease: 'Quad.easeIn' });
-    if (skull) this.tweens.add({ targets: skull, scale: { from: 4, to: 1 }, alpha: { from: 0, to: 1 }, delay: 180, duration: 190, ease: 'Quad.easeIn', onComplete: () => { this.fx.shake(16); this.fx.sparks(width / 2, y - 120, 24, { core: 0xffffff, hot: 0xffb070, mid: 0xff3018, deep: 0x600010 }, { speed: 900, size: 0.6 }); this.play('impact', 1, 0); } });
+    if (skull) this.tweens.add({ targets: skull, scale: { from: 4, to: 1 }, alpha: { from: 0, to: 1 }, delay: 180, duration: 190, ease: 'Quad.easeIn', onComplete: () => { this.fx.shake(16); this.fx.sparks(width / 2 + this.fx.follow.x, y - 120 + this.fx.follow.y, 24, { core: 0xffffff, hot: 0xffb070, mid: 0xff3018, deep: 0x600010 }, { speed: 900, size: 0.6 }); this.play('impact', 1, 0); } });
     if (line) this.tweens.add({ targets: line, alpha: { from: 0, to: 1 }, delay: 330, duration: 160 });
     this.tweens.add({ targets: box, alpha: 0, scale: 1.25, delay: stay, duration: 170, ease: 'Quad.easeIn', onComplete: gone });
     this.tweens.add({ targets: dark, alpha: 0, delay: stay, duration: 170 });
@@ -193,21 +330,48 @@ export class HuntScene extends Phaser.Scene {
     // a screen drawing at 60 gets exactly one step a frame
     const real = Math.abs(delta - 1000 / 60) < 2.5 ? 1000 / 60 : Math.min(delta, 100);
     const dt = (this.board && !this.over ? this.fx.update(real) * 0 : this.fx.update(real)) / 1000;
+    const { run } = this;
+    if (this.opening && !this.board) this.unveil(real / 1000);
+    if (this.meeting && !this.board) {
+      this.meeting.update(dt);
+      if (this.meeting.over) this.fightLair();
+    }
     if (!this.held && !this.board) {
       this.owed = Math.min(this.owed + dt, STEP * MAX_STEPS);
       while (this.owed > STEP * 0.98) {
         this.owed -= STEP;
         this.hud.steer(this.input$);
-        this.handle(step(this.run, this.input$, this.rng));
+        this.handle(step(run, this.input$, this.rng));
         if (this.held || this.board) break;
       }
     }
-    const { run } = this;
+    this.figures();
+    this.look(dt);
     this.hero.update(run, dt);
     for (const f of this.mobs.values()) f.update(dt, run.hero);
     this.leaving = this.leaving.filter(f => f.update(dt));
-    this.scenery.update(run, dt, HUNT_LOOKS[this.place].mobs[onBoss(run) ? 'boss' : 'a'].shot);
+    this.scenery.update(run, dt, HUNT_LOOKS[this.place].mobs[floorOf(run).boss && onBoss(run) ? 'boss' : 'a'].shot);
+    this.barrier!.update(dt, run.sealed || run.locked, run.locked);
+    if (!this.held && !this.board) this.sealed(dt);
+    this.lead(dt);
+    this.ground.update(dt * 1000, { x: run.hero.x, y: run.hero.y * TILT }, this.view, this.opening ? PAINT.opening : PAINT.walking);
     this.hud.update(run, dt);
+  }
+
+  /** Behind the floor's name: the black goes when the ground is painted, then he may walk. */
+  private unveil(dt: number): void {
+    const o = this.opening!;
+    o.left -= dt;
+    if (!this.ground.prepare(this.view, PAINT.opening)) return;
+    const { cover } = o;
+    if (cover) {
+      o.cover = null;
+      if (calm()) cover.destroy();
+      else this.tweens.add({ targets: cover, alpha: 0, duration: 260, onComplete: () => cover.destroy() });
+    }
+    if (o.left > 0) return;
+    this.opening = null;
+    this.held = false;
   }
 
   /** Never the same sound twice within a moment, however many are struck. */
@@ -226,10 +390,23 @@ export class HuntScene extends Phaser.Scene {
   private one(e: HuntEvent): void {
     const { run, fx } = this;
     const look = HUNT_LOOKS[this.place];
-    if (e.type === 'spawn') {
-      const mob = run.mobs.find(m => m.id === e.id)!;
-      this.mobs.set(e.id, new MobFig(this, mob, `${look.pic}-${mob.is}`, look.mobs[mob.is], fx));
-      if (mob.is !== 'boss') fx.puffs(mob.x, mob.y * TILT, 3, look.dust, { width: 50, up: 60, out: 120, size: 0.39, life: 420, alpha: 0.5 });
+    if (e.type === 'pack') this.pack(e);
+    else if (e.type === 'wake') {
+      const pack = run.packs[e.pack];
+      if (!pack?.champion || pack.lair) return;
+      const p = this.hero.chest();
+      this.word(p.x, p.y - 240, t('hunt.pack.champion'), '#ffd890');
+      this.play('cutin');
+    } else if (e.type === 'unseal') {
+      this.barrier!.burst(fx);
+      this.time.delayedCall(700, () => !this.over && !this.meeting && this.banner(t('hunt.lair.open'), '', 'wave'));
+      sfx('door');
+    } else if (e.type === 'meet') this.meet(e.id);
+    else if (e.type === 'roll') {
+      const { x, y } = run.hero;
+      fx.puffs(x, y * TILT, 6, look.dust, { width: 50, up: 40, out: 170, size: 0.44, life: 380, alpha: 0.55 });
+      fx.shockRing(x, y * TILT, 90, look.dust, { squash: TILT, life: 240, alpha: 0.6 });
+      this.play('whoosh', 1, 0);
     } else if (e.type === 'swing') {
       this.play('whoosh', 1, 160);
     } else if (e.type === 'blow') this.blow(e);
@@ -243,7 +420,12 @@ export class HuntScene extends Phaser.Scene {
       fx.shake(13);
       fx.flash(0xc01020, 0.13, 150);
       this.play('injured', 1, 300);
-    } else if (e.type === 'heal') this.heal(e.amount);
+    } else if (e.type === 'heal') {
+      if (e.by === 'potion') return this.heal(e.amount);
+      const p = this.hero.chest();
+      this.scenery.number(p.x, p.y - 90, e.amount, 0x8cff7a, e.by === 'pack' ? 1.3 : 0.9, false, true);
+      if (e.by === 'pack') fx.shockRing(p.x, p.y, 120, 0x6cff70, { life: 360 });
+    }
     else if (e.type === 'warn') {
       if (e.kind === 'drop') this.scenery.fallOn(run, e.id, look.mobs[run.mobs.find(m => m.id === e.id)?.is ?? 'a'].falls);
     } else if (e.type === 'act') {
@@ -262,7 +444,7 @@ export class HuntScene extends Phaser.Scene {
       this.play('loot', tier, 60);
       const p = this.hero.chest();
       fx.shockRing(p.x, p.y, 70, TIER_COLOR[tier - 1], { life: 260 });
-      this.hud.fly(e.x, e.y * TILT - 26, art(`mat-${e.item}`));
+      this.hud.fly(e.x - fx.follow.x, e.y * TILT - 26 - fx.follow.y, art(`mat-${e.item}`));
       this.hud.gained((getState().hunt?.loot.length ?? 0) + run.picked.length);
     } else if (e.type === 'rage') {
       const f = this.mobs.get(e.id);
@@ -299,9 +481,7 @@ export class HuntScene extends Phaser.Scene {
     const { fx, palette } = this;
     const { type } = this.run.weapon.recipe;
     const [x, y] = [e.x, e.y * TILT];
-    // the pictures swing the other way every second time, so does the light
-    const turned = (type === 'sword' || type === 'dagger') && ++this.swings % 2 === 0;
-    this.scenery.slash(type, e.x, e.y, e.aim, turned !== Math.cos(e.aim) < 0);
+    this.scenery.slash(type, e.x, e.y, e.aim, this.hero.blow.turned !== Math.cos(e.aim) < 0);
     const a = towards(e.aim);
     if (type === 'hammer') {
       // the ground gives way
@@ -317,14 +497,14 @@ export class HuntScene extends Phaser.Scene {
       this.play('slash', 1, 90);
     } else {
       this.play('slash', 1, 90);
-      if (type === 'axe' && e.hits) {
-        fx.shake(9);
+      if (WIDE.has(type) && e.hits) {
+        fx.shake(type === 'axe' ? 9 : 12);
         fx.puffs(x + Math.cos(a) * 80, y + Math.sin(a) * 80, 3, HUNT_LOOKS[this.place].dust, { width: 60, up: 40, out: 150, size: 0.35, alpha: 0.5 });
       }
     }
     if (!e.hits) return;
     const power = HUNT.weapon[type].dmg;
-    fx.hitStop(type === 'dagger' ? 16 : 22 + 48 * power);
+    fx.hitStop(type === 'dagger' || type === 'twin' ? 16 : 22 + 48 * power);
     if (power > 0.7) fx.punch(x + Math.cos(a) * 90, y + Math.sin(a) * 90, 0.012 + 0.012 * power);
   }
 
@@ -333,7 +513,8 @@ export class HuntScene extends Phaser.Scene {
     const f = this.mobs.get(e.id);
     if (!f) return;
     const p = f.middle();
-    f.hit();
+    if (e.by) return this.tick(e, f);
+    f.hit(e.aim);
     const weapon = this.run.weapon;
     const color = e.crit ? 0xffd23c : e.edge > 0 && weapon.element ? ELEMENT_COLOR[weapon.element] : e.edge < 0 ? 0xb8b0a8 : 0xffffff;
     this.scenery.number(p.x + (Math.random() - 0.5) * 40, p.y - f.h * 0.3, e.amount, color, e.crit ? 1.5 : e.edge > 0 ? 1.12 : 0.92, e.crit);
@@ -345,8 +526,21 @@ export class HuntScene extends Phaser.Scene {
       fx.hitStop(70);
     }
     this.play('hammer', 1, 90);
-    if (!e.dead) return;
-    f.die(towards(e.aim));
+    if (e.dead) this.fell(e, f);
+  }
+
+  /** What burns or poisons it: a small number, and no more. */
+  private tick(e: Extract<HuntEvent, { type: 'hit' }>, f: MobFig): void {
+    const p = f.middle();
+    f.hit(undefined, true);
+    this.scenery.number(p.x + (Math.random() - 0.5) * 50, p.y - f.h * 0.2, e.amount, e.by === 'burn' ? 0xff9a40 : 0x9ae04a, 0.66);
+    if (e.dead) this.fell(e, f);
+  }
+
+  private fell(e: Extract<HuntEvent, { type: 'hit' }>, f: MobFig): void {
+    const { fx, palette } = this;
+    const p = f.middle();
+    f.die(e.aim);
     this.mobs.delete(e.id);
     this.leaving.push(f);
     if (f.boss) return;
@@ -391,12 +585,24 @@ export class HuntScene extends Phaser.Scene {
     this.play(boss ? 'impact' : 'hammer', 1, 110);
   }
 
-  /** The last of the wave has fallen. */
+  /** A pack has fallen. Kept at once, so closing the game now loses nothing of it. */
+  private pack(e: Extract<HuntEvent, { type: 'pack' }>): void {
+    act(s => clearWave(s, this.weaponId, e.n, e.loot, e.last));
+    this.hud.gained((getState().hunt?.loot.length ?? 0) + this.run.picked.length);
+    this.quiet = LOST - 5;
+    if (e.last) return;
+    const p = this.hero.chest();
+    this.word(p.x, p.y - 170, t('hunt.pack.clear'), INK.gold);
+    this.fx.shockRing(p.x, p.y + 50, 240, 0xffe08a, { squash: TILT, life: 460 });
+    sfx('success');
+  }
+
+  /** The last of the lair has fallen. */
   private down(): void {
-    if (!onBoss(this.run)) return;
+    if (!floorOf(this.run).boss) return;
     const { fx } = this;
     const f = this.leaving[this.leaving.length - 1];
-    const p = f?.middle() ?? { x: 360, y: 500 };
+    const p = f?.middle() ?? this.hero.chest();
     fx.impact(p.x, p.y, { power: 1.5, palette: this.palette, debris: true });
     fx.hitStop(190);
     fx.slow(0.32, 1100);
@@ -412,26 +618,21 @@ export class HuntScene extends Phaser.Scene {
     });
   }
 
-  private word(x: number, y: number, s: string, color: string): void {
-    const text = txt(this, x, Math.max(170, y), s, 46, color, { weight: 700, stroke: true }).setDepth(33).setScale(0.4);
-    text.x = Phaser.Math.Clamp(x, text.width / 2 + 10, 710 - text.width / 2);
+  private word(x: number, y: number, s: string, color: string, size = 46, stay = 800): void {
+    const { follow } = this.fx;
+    const text = txt(this, x, Math.max(follow.y + 230, y), s, size, color, { weight: 700, stroke: true }).setDepth(33).setScale(0.4);
+    text.x = follow.x + Phaser.Math.Clamp(x - follow.x, text.width / 2 + 10, 710 - text.width / 2);
     this.tweens.add({ targets: text, scale: 1, duration: 200, ease: 'Back.easeOut' });
-    this.tweens.add({ targets: text, alpha: 0, y: text.y - 50, delay: 800, duration: 300, onComplete: () => text.destroy() });
+    this.tweens.add({ targets: text, alpha: 0, y: text.y - 50, delay: stay, duration: 300, onComplete: () => text.destroy() });
   }
 
-  // ---- between the waves and the floors ----
+  // ---- between the floors ----
 
-  /** Kept at once, so closing the game now loses nothing. */
   private cleared(): void {
     const { run } = this;
     this.held = true;
     writeFlag(HINTED, '1');
-    act(s => clearWave(s, this.weaponId, run.wave, run.picked));
     this.hud.gained(getState().hunt?.loot.length ?? 0);
-    if (run.wave < wavesOf(run.floor)) {
-      sfx('success');
-      return void this.time.delayedCall(550, () => this.next(run.wave + 1));
-    }
     this.hud.release();
     const last = run.floor === FLOORS;
     // the boss is given time to fall
@@ -445,7 +646,7 @@ export class HuntScene extends Phaser.Scene {
     const { fx } = this;
     const y = height * 0.4;
     const gold = { core: 0xffffff, hot: 0xfff0a0, mid: 0xffc030, deep: 0x804000 };
-    const dark = this.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, C.ink, boss ? 0.6 : 0.35).setDepth(47);
+    const dark = this.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, C.ink, boss ? 0.6 : 0.35).setScrollFactor(0).setDepth(47);
     const rays = piece(this, 0, 0, 'rays', boss ? 2.6 : 1.8).setBlendMode('ADD').setTint(0xffc850).setAlpha(0.8);
     const box = this.add.container(width / 2, y, [rays, piece(this, 0, 0, 'plaque', boss ? 0.9 : 0.74)]).setDepth(48);
     box.add(fitText(txt(this, 0, 0, boss ? t('hunt.conquered') : t('hunt.clear', { n: this.run.floor }), boss ? 56 : 50, INK.gold, { weight: 700, stroke: true }), boss ? 560 : 460));
@@ -455,7 +656,9 @@ export class HuntScene extends Phaser.Scene {
       box.add(piece(this, 0, -112, 'skull-big', 1.1));
       box.add(txt(this, 0, 104, t('hunt.conquered.line', { name: t(`dungeon.${this.place}`) }), 36, INK.cream, { weight: 700, stroke: true }));
     }
-    const burst = (x: number, at: number, delay: number) => this.time.delayedCall(delay, () => {
+    box.setScrollFactor(0, 0, true);
+    const burst = (sx: number, sy: number, delay: number) => this.time.delayedCall(delay, () => {
+      const [x, at] = [sx + fx.follow.x, sy + fx.follow.y];
       fx.sparks(x, at, boss ? 34 : 20, gold, { speed: boss ? 1100 : 800, size: 0.65 });
       fx.shockRing(x, at, boss ? 260 : 170, 0xffe6a3, { life: 440 });
       this.play('impact', 1, 0);
@@ -489,11 +692,11 @@ export class HuntScene extends Phaser.Scene {
   private open(): Phaser.GameObjects.Container {
     this.hud.release();
     this.board?.destroy();
-    const board = popup(this, 0.6);
-    this.board = board;
-    // pinned where it hangs, so not before it has come down
-    this.time.delayedCall(450, () => board.active && this.fx.pin(board));
-    return board;
+    const layer = popup(this, 0.6);
+    // the board comes down inside a pane that keeps its place on the glass
+    this.board = this.add.container(0, 0, [layer]).setDepth(layer.depth);
+    this.fx.pin(this.board);
+    return layer;
   }
 
   private close(): void {
@@ -509,14 +712,17 @@ export class HuntScene extends Phaser.Scene {
     const { weapon, loot, breaks: spent } = hunt;
     const down = run.floor + 1;
     const twist = HUNT.floors[down - 1].twist;
+    // the stage's deepest floor: the stairs go on, but the guild has not opened them yet
+    const capped = !spent && !canDescend(getState());
     const mid = this.scale.height * 0.5;
     const layer = this.open();
     const top = mid - 535;
     layer.add([panel(this, 360, mid + 12, 660, 1040), ...this.title(top + 22, t('hunt.clear', { n: run.floor }), true)]);
 
     // the way down
-    layer.add(stairsDown(this, 360, top + 200, 560, 240, HUNT_LOOKS[this.place].glow, spent));
-    layer.add(txt(this, 360, top + 108, spent ? t('hunt.stairs.spent') : t('hunt.stairs', { n: down, twist: t(`hunt.twist.${twist}`) }), 32, spent ? INK.red : INK.gold, { weight: 700, stroke: true }));
+    layer.add(stairsDown(this, 360, top + 200, 560, 240, HUNT_LOOKS[this.place].glow, spent || capped));
+    const ahead = spent ? t('hunt.stairs.spent') : capped ? t(down > 5 ? 'hunt.map.stage.3' : 'hunt.map.stage.2') : t('hunt.stairs', { n: down, twist: t(`hunt.twist.${twist}`) });
+    layer.add(fitText(txt(this, 360, top + 108, ahead, 32, spent ? INK.red : INK.gold, { weight: 700, stroke: true }), 600));
 
     // what is in the bag
     layer.add(txt(this, 360, top + 356, t('hunt.clear.loot', { n: loot.length }), 30, INK.cream, { weight: 700 }));
@@ -525,15 +731,15 @@ export class HuntScene extends Phaser.Scene {
     // life and weapon
     const hp = Math.ceil(run.hero.hp);
     const rest = Math.min(HUNT.floorHeal, HUNT.life - hp);
-    this.meter(layer, top + 612, hp / HUNT.life, 0x52c850, this.add.image(0, 0, supplyIcon('potion')), t(rest > 0 ? 'hunt.clear.life' : 'hunt.clear.life.full', { n: hp, max: HUNT.life, heal: rest }), INK.green);
+    this.meter(layer, top + 612, hp / HUNT.life, 0x52c850, this.add.image(0, 0, supplyIcon('potion')), t(rest > 0 && !capped ? 'hunt.clear.life' : 'hunt.clear.life.full', { n: hp, max: HUNT.life, heal: rest }), INK.green);
     const left = Math.max(0, weapon.stats.durability - weapon.wear);
     const wear = huntWear(this.place, hunt.supplies);
-    const breaks = !spent && huntBreaks(weapon, this.place, hunt.supplies);
-    const words = spent ? t('hunt.clear.spent') : t(breaks ? 'hunt.clear.breaks' : 'hunt.clear.weapon', { n: Math.round(left), after: Math.max(0, Math.round(left - wear)) });
+    const breaks = !spent && !capped && huntBreaks(weapon, this.place, hunt.supplies);
+    const words = spent ? t('hunt.clear.spent') : capped ? weaponTitle(getState(), weapon) : t(breaks ? 'hunt.clear.breaks' : 'hunt.clear.weapon', { n: Math.round(left), after: Math.max(0, Math.round(left - wear)) });
     this.meter(layer, top + 706, left / weapon.stats.durability, breaks || spent ? 0xe04a38 : 0x60a8e8, weaponPic(this, 0, 0, 70, weapon.recipe, weapon.quality, weapon.element), words, breaks || spent ? INK.red : INK.cream);
-    layer.add(fitText(txt(this, 360, top + 776, spent ? t('hunt.clear.home') : t('hunt.clear.risk'), 27, spent ? INK.cream : INK.red, { weight: 600 }), 590));
+    layer.add(fitText(txt(this, 360, top + 776, spent || capped ? t('hunt.clear.home') : t('hunt.clear.risk'), 27, spent || capped ? INK.cream : INK.red, { weight: 600 }), 590));
 
-    if (spent) {
+    if (spent || capped) {
       layer.add(button(this, 360, top + 896, 440, t('hunt.home.all', { n: loot.length }), () => this.finish(false), { h: 128, size: 40 }));
     } else {
       layer.add([
@@ -563,28 +769,17 @@ export class HuntScene extends Phaser.Scene {
     this.held = true;
     const floor = after.hunt.floor;
     const { width, height } = this.scale;
-    const black = this.add.rectangle(width / 2, height / 2, width * 1.3, height * 1.3, 0x05030a).setDepth(46).setAlpha(0);
+    const black = this.add.rectangle(width / 2, height / 2, width * 1.3, height * 1.3, 0x05030a).setScrollFactor(0).setDepth(46).setAlpha(0);
     sfx('door');
     const swap = () => {
-      for (const f of [...this.mobs.values(), ...this.leaving]) f.destroy();
-      this.mobs.clear();
-      this.leaving = [];
-      toFloor(this.run, floor);
+      if (this.over) return;
+      black.setAlpha(1);
+      this.lay(floor);
       this.run.prize = huntPrize(getState());
-      this.hero.update(this.run, 0);
-      this.scenery.clear();
-      this.shade(floor);
+      this.name(black);
     };
-    const go = () => {
-      black.destroy();
-      this.next(1);
-    };
-    if (calm()) {
-      black.destroy();
-      swap();
-      return void this.next(1);
-    }
-    this.tweens.add({ targets: black, alpha: 1, duration: 260, onComplete: () => { swap(); this.tweens.add({ targets: black, alpha: 0, duration: 300, onComplete: go }); } });
+    if (calm()) return swap();
+    this.tweens.add({ targets: black, alpha: 1, duration: 260, onComplete: swap });
   }
 
   /** The plaque over a board, with light behind it for good news. */
@@ -596,7 +791,7 @@ export class HuntScene extends Phaser.Scene {
 
   /** Stops the fight; from here he may also go home. */
   private pause(): void {
-    if (this.board || this.over || this.run.phase === 'beaten' || (this.held && this.run.wave > 0)) return;
+    if (this.board || this.over || this.run.phase === 'beaten' || this.run.phase === 'clear') return;
     const mid = this.scale.height / 2;
     const layer = this.open();
     layer.add([
@@ -621,7 +816,7 @@ export class HuntScene extends Phaser.Scene {
 
   private finish(beaten: boolean): void {
     if (this.over) return;
-    const won = this.run.phase === 'clear' && this.run.floor === FLOORS && this.run.wave === wavesOf(FLOORS);
+    const won = this.run.phase === 'clear' && this.run.floor === FLOORS;
     this.close();
     this.result(this.settle(beaten), won ? 'won' : 'home');
   }
@@ -629,6 +824,8 @@ export class HuntScene extends Phaser.Scene {
   private settle(beaten: boolean): { loot: string[]; lost: string[]; weapon: Weapon; broke: boolean } {
     this.over = true;
     this.held = true;
+    this.meeting?.end();
+    this.meeting = null;
     const hunt = getState().hunt!;
     let done = { loot: [] as string[], lost: [] as string[] };
     act(s => {
@@ -678,7 +875,12 @@ export class HuntScene extends Phaser.Scene {
     const across = 6;
     const size = 88;
     const rows = Math.max(1, Math.ceil(all.length / across));
-    const news = openHunts(s).filter(id => !this.opened.includes(id)).map(id => t('hunt.end.open', { name: t(`dungeon.${id}`) }));
+    const news: string[] = [];
+    const quest = stageStatus(s);
+    if (!this.bossDown && quest?.n === 3 && quest.next && quest.dungeon === this.place && quest.floor!.done)
+      news.push(t('hunt.end.path', { name: t(`dungeon.${quest.next}`) }));
+    if (quest?.n === 2 && quest.dungeon === this.place && quest.floor!.done && this.floorWas < quest.floor!.need)
+      news.push(t('hunt.end.miniboss', { name: t(`dungeon.${this.place}`) }));
     if (s.alchemy.riddles.length > this.riddles) news.push(t('hunt.end.riddle'));
     const h = 84 + 100 + rows * (size + 6) + 20 + 116 + news.length * 48 + 150;
     let y = mid - h / 2 + 24;

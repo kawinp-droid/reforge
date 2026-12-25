@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newGame } from '../src/core/game';
-import { SAVE_VERSION } from '../src/core/save';
+import { OLD_KEY, SAVE_KEY, SAVE_VERSION } from '../src/core/save';
 import type { GameState } from '../src/core/types';
 import { AUTH_KEY, createAccount, needsClient, type SyncEvent } from '../src/net/account';
 import { createStore } from '../src/store';
@@ -266,6 +266,38 @@ describe('the cloud save', () => {
     expect(await d.account.syncOnBoot()).toBe('update');
     await vi.advanceTimersByTimeAsync(3100);
     expect(t.writes).toBe(1);
+  });
+
+  it('from before the fresh start is replaced by the new game, with the news once', async () => {
+    const t = cloudTable();
+    const old = { ...save(progress), v: 6, coins: 9000 };
+    t.put('a', old);
+    const d = device(t);
+    d.signIn('a');
+    expect(await d.account.syncOnBoot()).toBe('pushed');
+    expect(d.events).not.toContain('cloud-bad');
+    expect(d.store.getState()).toMatchObject({ restarted: true, coins: newGame(0, 1).coins });
+    expect(t.get('a')).toMatchObject({ v: SAVE_VERSION, restarted: true });
+    expect(JSON.parse(d.storage.getItem(OLD_KEY)!).coins).toBe(9000);
+    // another phone gets the new game, not the old one
+    const b = device(t);
+    b.signIn('a');
+    expect(await b.account.syncOnBoot()).toBe('pulled');
+    expect(b.store.getState().coins).toBe(d.store.getState().coins);
+  });
+
+  it('from before the fresh start gives no second gift to a device that had its own', async () => {
+    const t = cloudTable();
+    const old = { ...save(progress), v: 6, coins: 9000 };
+    t.put('a', old);
+    const d = device(t);
+    d.storage.setItem(SAVE_KEY, JSON.stringify(old));
+    d.signIn('a');
+    expect(d.store.getState().restarted).toBe(true);
+    d.play({ restarted: false });
+    expect(await d.account.syncOnBoot()).toBe('pushed');
+    expect(d.store.getState().restarted).toBe(false);
+    expect(t.get('a')).toMatchObject({ v: SAVE_VERSION, restarted: false });
   });
 
   it('is left alone when it cannot be read', async () => {

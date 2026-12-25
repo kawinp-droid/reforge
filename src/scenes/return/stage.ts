@@ -8,6 +8,8 @@ import { Person, looseWeapon, poseOf, standBehind } from '../../view/fx/Person';
 import { rays } from '../../view/fx/rays';
 import { paint } from '../../view/fx/textures';
 import { EASE, Timeline } from '../../view/fx/Timeline';
+import { stroll } from '../../view/fx/walk';
+import { WEAPON_GRIP } from '../../view/poses';
 import { sfx } from '../../view/sound';
 import { counter } from '../shop/counter';
 import { Door, SKY } from './door';
@@ -116,25 +118,13 @@ export class ReturnStage {
   approach(): void {
     const { play, who, fx } = this;
     const to = this.walkTo;
-    const from = { x: who.x, size: who.size };
-    const steps = 3;
-    const ms = 225;
-    play.span(20, steps * ms, k => {
-      const at = Math.min(steps - 0.0001, k * steps);
-      const [i, part] = [Math.floor(at), at % 1];
-      const gone = k === 1 ? 1 : (i + EASE.soft(part)) / steps;
-      who.x = from.x + (to.x - from.x) * gone;
-      who.size = from.size + (to.size - from.size) * gone;
-      who.y = to.y - (k === 1 ? 0 : Math.sin(part * Math.PI) * 20 * who.size);
-      who.lean = k === 1 ? 0 : (i % 2 ? -1 : 1) * Math.sin(part * Math.PI) * 3;
+    stroll(play, who, {
+      from: { x: who.x, size: who.size }, to, delay: 20, steps: [[200, 0.4], [220, 0.36], [255, 0.24]], hop: 24, tilt: 3,
+      onStep: i => {
+        fx.shake(i === 2 ? 4 : 2);
+        fx.puffs(who.x, this.line + 2, i === 2 ? 4 : 2, 0xcdbba6, { width: 60, up: 40, out: 190, size: 0.46, life: 420, alpha: 0.45 });
+      },
     });
-    for (let i = 1; i <= steps; i++) {
-      play.show(20 + i * ms, () => {
-        who.kick(i === steps ? 0.06 : 0.04);
-        fx.shake(i === steps ? 4 : 2);
-        fx.puffs(who.x, this.line + 2, i === steps ? 4 : 2, 0xcdbba6, { width: 60, up: 40, out: 190, size: 0.46, life: 420, alpha: 0.45 });
-      });
-    }
     // the picture leans in to see
     play.span(500, 420, k => (fx.hold = 0.035 * k), EASE.soft);
   }
@@ -183,6 +173,7 @@ export class ReturnStage {
       Object.assign(who, { x: to.x, size: to.size, lean: 0 });
       this.light(0xffe9c8, 0xfff1da);
       who.kick(-0.2, -7);
+      who.gesture('proud');
       fx.hold = 0;
       const c = who.chest();
       this.sun = rays(this.scene, 360, c.y - 60, 1250, 0xffcf70, 0.9).setAlpha(0.45);
@@ -209,7 +200,13 @@ export class ReturnStage {
       who.kick(-0.05, 2);
     });
     let next = 700;
+    // full of it: every little while, two bouncing steps
+    let bounce = LIFT + 900;
     this.idle = dt => {
+      if ((bounce -= dt) <= 0) {
+        bounce = 2300;
+        who.gesture('hop', 2);
+      }
       if ((next -= dt) > 0) return;
       next = 520;
       fx.embers(360, this.line, 3, p, 560, 300);
@@ -247,6 +244,9 @@ export class ReturnStage {
       who.size = from.size + (to.size - from.size) * 0.6 * k;
       who.y = to.y + 14 * Math.sin(k * Math.PI);
       who.lean = 9 * Math.sin(k * Math.PI * 0.8);
+      // hurried off the bad leg
+      who.walking = true;
+      who.lift = 6 * Math.sin(k * Math.PI);
     });
     play.span(500, 380, k => {
       const lean0 = 9 * Math.sin(Math.PI * 0.8);
@@ -254,6 +254,9 @@ export class ReturnStage {
       who.size = from.size + (to.size - from.size) * (0.6 + 0.4 * k);
       who.y = to.y + 26 * Math.sin(k * Math.PI);
       who.lean = lean0 * (1 - k) - 6 * Math.sin(k * Math.PI);
+      // then up over the good one, and down hard
+      who.lift = k < 1 ? 30 * Math.sin(k ** 1.6 * Math.PI) : 0;
+      who.walking = k < 1;
     });
     play.show(490, () => {
       who.kick(0.05, -4);
@@ -267,7 +270,18 @@ export class ReturnStage {
       const c = who.chest();
       fx.sparks(c.x, c.y - 60, 10, COLD, { angle: -90, spread: 220, speed: 260, size: 0.26, gravity: 900, life: 420 });
     });
-    play.at(890, () => (who.breath = 1.7));
+    play.at(890, () => {
+      who.breath = 1.7;
+      who.gesture('slump');
+    });
+    // now and then the wound catches them
+    let wince = 3200;
+    this.idle = dt => {
+      if ((wince -= dt) > 0) return;
+      wince = 3400;
+      who.gesture('flinch');
+      play.at(430, () => void who.gesture('slump'));
+    };
   }
 
   // ---- not coming back ----
@@ -275,6 +289,7 @@ export class ReturnStage {
   /** The shape comes apart into small lights, from the head down. Then only the doorway, and night. */
   lost(): void {
     const { play, who, fx, door } = this;
+    who.still = true;
     sfx('farewell');
     play.span(0, 500, k => (fx.hold = 0.035 * (1 - k)), EASE.soft);
     door.become(SKY.night);
@@ -311,7 +326,8 @@ export class ReturnStage {
     const half = pic.displayWidth;
     // a bow is gripped at its middle, and its belly hangs below that
     const bow = weapon.recipe.type === 'bow';
-    const ox = bow ? 360 : 360 - half * 0.34;
+    // the long-handled ones are held nearer their middle
+    const ox = bow ? 360 : 360 - half * (WEAPON_GRIP[weapon.recipe.type].x > 0.3 ? 0.17 : 0.34);
     const drop = bow ? -16 : 0;
     pic.setVisible(false);
     const scale = pic.scale;
@@ -502,6 +518,7 @@ export class ReturnStage {
   /** They are pleased about something on the counter. */
   cheer(): void {
     this.who.kick(-0.07, 3);
+    if (this.who.pose === 'win') this.who.gesture('hop');
   }
 
   clear(): void {

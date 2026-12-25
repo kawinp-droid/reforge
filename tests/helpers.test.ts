@@ -7,13 +7,13 @@ import { newGame, offerFor, setTutorial, shelfSize, tick } from '../src/core/gam
 import {
   catPick, dwarfStop, forgedRecipes, hireHelper, noHelpers, setDwarfRecipe, switchHelper, takeLoad, trainCost, trainHelper,
 } from '../src/core/helpers';
-import { guildFits } from '../src/core/paths';
+import { guildFits } from '../src/core/stages';
 import { parseSave } from '../src/core/save';
 import { createStore } from '../src/store';
 import type { GameState, HelperId, Order, Quality, Recipe, Visitor, Weapon } from '../src/core/types';
 
 const T = 1_000_000;
-const base: GameState = { ...setTutorial(newGame(T, 3), 6), shopSize: 5, coins: 1e6, nextVisitorIn: 1e9 };
+const base: GameState = { ...setTutorial(newGame(T, 3), 6), shopSize: 5, coins: 1e6, nextVisitorIn: 1e9, stage: { n: 1, given: true, levels: false } };
 const hire = (s: GameState, ...ids: HelperId[]) => ids.reduce(hireHelper, s);
 const recipe: Recipe = { type: 'sword', metal: 'iron', core: 'bone', grip: 'leather' };
 const weapon = (id: number, quality: Quality = 'normal', power = 40): Weapon => {
@@ -83,8 +83,8 @@ describe('the cat', () => {
     const order: Order = { id: 9, look: 0, name: 'x', type: 'sword', element: null, minQuality: null, gift: 'iron' };
     const w = weapon(1);
     expect(catPick(atCounter({ orders: [{ ...order, type: w.recipe.type }] }))).toBeNull();
-    const axe = { ...weapon(2, 'normal', 100), recipe: { ...w.recipe, type: 'axe' as const } };
-    const s = atCounter({ shelf: [axe] });
+    const sword = { ...weapon(2, 'normal', 100), recipe: { ...w.recipe, type: 'sword' as const } };
+    const s = atCounter({ shelf: [sword], stage: { n: 1, given: false, levels: false } });
     expect(guildFits(s)).toHaveLength(1);
     expect(catPick(s)).toBeNull();
   });

@@ -227,11 +227,6 @@ describe('haggling', () => {
 describe('saves of the bigger shop', () => {
   const load = (raw: unknown) => parseSave(JSON.stringify(raw)) as GameState;
 
-  it('brings a version 3 save up to date', () => {
-    const { shopSize, showcase, pedlar, ...old } = made;
-    expect(load({ ...old, v: 3 })).toEqual(made);
-  });
-
   it('keeps the new fields, and a haggle under way', () => {
     const s = haggleAsk(showcaseAdd(customer('knight', 3), 2), 1, 'little');
     expect(load(s)).toEqual(s);

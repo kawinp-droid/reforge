@@ -10,7 +10,7 @@ const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 export const ART_KEYS: string[] = [
   ...range(8).map(i => `intro-${i}`),
   'goddess-smile', 'goddess-proud', 'goddess-tease', 'hero', 'bg-shop', 'bg-forge',
-  ...range(8).flatMap(i => [`adv-${i}-ok`, `adv-${i}-hurt`]),
+  ...ADVENTURERS.flatMap((_, look) => [`adv-${look + 1}-ok`, `adv-${look + 1}-hurt`]),
   ...range(3).map(i => `villager-${i}`),
   // reagents and mixed materials come with the screens that show them (`lazyArt`)
   ...BASE_MATERIALS.map(m => `mat-${m.id}`),

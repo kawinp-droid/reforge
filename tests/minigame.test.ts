@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FORGE } from '../src/core/config';
+import { FORGE, SHOP } from '../src/core/config';
 import { MATERIALS, WEAPON_TYPES } from '../src/core/data';
 import {
-  blowEndMs, blowLeadMs, drawScore, forgeRules, hammerScore, heatDone, heatScore, heavyCounts, heavyScore, hitScore, qualityFor, quenchScore, rushScore,
+  blowEndMs, blowLeadMs, drawScore, forgeRules, hammerScore, heatDone, heatScore, heavyCounts, heavyScore, hitScore, qualityFor, quenchScore, quenchTrack, quenchWindow, rushScore,
   stepHeat, strikePlan, type Blow, type HeatState,
 } from '../src/core/minigame';
 import type { Recipe } from '../src/core/types';
@@ -71,6 +71,14 @@ describe('hammer, quench and quality', () => {
     expect(quenchScore(-340)).toBe(10);
     expect(quenchScore(600)).toBe(0);
     expect(quenchScore(900)).toBe(0);
+  });
+
+  it('runs the quench needle at one speed to the middle of its gauge', () => {
+    expect([-1500, -1000, -500, 0, 500, 1000, 1500].map(ms => quenchTrack(ms, 1000))).toEqual([0, 0, 0.25, 0.5, 0.75, 1, 1]);
+  });
+
+  it('keeps the whole quench window on the gauge, between the start of the run and its far end', () => {
+    for (let tub = 1; tub <= SHOP.upgradeMax.tub; tub++) expect(quenchWindow(tub).zero).toBeLessThan(FORGE.quenchRunMs);
   });
 
   it('turns a score into a quality', () => {

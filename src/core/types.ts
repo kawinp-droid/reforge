@@ -1,7 +1,7 @@
 export type Slot = 'metal' | 'core' | 'grip';
 export type Trait = 'fire' | 'ice' | 'holy' | 'poison' | 'brittle' | 'tough' | 'swift' | 'heavy' | 'fair';
 export type Element = 'fire' | 'ice' | 'holy' | 'poison';
-export type WeaponType = 'dagger' | 'sword' | 'axe' | 'spear' | 'hammer' | 'bow';
+export type WeaponType = 'dagger' | 'sword' | 'axe' | 'spear' | 'hammer' | 'bow' | 'twin' | 'great' | 'halberd';
 export type Quality = 'rough' | 'normal' | 'good' | 'superb' | 'masterpiece';
 
 export interface Stats { power: number; durability: number; beauty: number }
@@ -12,12 +12,19 @@ export type Smoke = 'gold' | 'purple' | 'black';
 export interface Pair { id: string; a: Trait; b: Trait }
 /** What the guild asks of a shelf weapon: this type, at least this quality and this power. */
 export interface WeaponAsk { type: WeaponType; quality: Quality; power: number }
-export interface PathNeed { clears: number; cost: number; weapon: WeaponAsk }
+/** What a dungeon's three stages ask; the trips of the third are counted from the first. */
+export interface StageNeeds {
+  explore: { trips: number; weapon: WeaponAsk };
+  miniboss: { people: number; level: number };
+  boss: { trips: number; weapon: WeaponAsk; cost: number };
+}
+/** The stage under way in the latest open dungeon: the guild has its weapon (`given`), the levels have been met. */
+export interface Stage { n: 1 | 2 | 3; given: boolean; levels: boolean }
 export interface Dungeon { id: string; power: number; element: Element; seconds: number; drops: [tier: number, weight: number][] }
 export interface Recipe { type: WeaponType; metal: string; core: string; grip: string }
 export interface Weapon { id: number; recipe: Recipe; quality: Quality; stats: Stats; wear: number; element: Element | null; pair: string | null; name: string | null }
 export interface Trip { dungeon: string; startedAt: number; endsAt: number; success: boolean; lost: boolean; loot: string[]; breaks: boolean; firstTrip: boolean }
-export interface Adventurer { id: number; name: string; look: number; favourite: WeaponType; level: number; hearts: number; weapon: Weapon | null; trip: Trip | null; restUntil: number; wins: number; fails: number; lastDungeon: string | null }
+export interface Adventurer { id: number; name: string; look: number; favourite: WeaponType; level: number; bond: number; xp: number; met: boolean; weapon: Weapon | null; trip: Trip | null; restUntil: number; wins: number; fails: number; lastDungeon: string | null }
 /** What a client from out of town wants; `gift` is the material they add to the pay. */
 export interface Order { id: number; look: number; name: string; type: WeaponType; element: Element | null; minQuality: Quality | null; gift: string }
 /** A customer of a bigger shop, who haggles. */
@@ -32,13 +39,13 @@ export interface Pedlar { ms: number; stall: { goods: { id: string; left: number
 export type Supply = 'potion' | 'salve' | 'whetstone' | 'charm';
 export interface Return { adventurer: Adventurer; trip: Trip }
 
-/** The smith's own trip to a dungeon. The weapon is off the shelf while it lasts; `loot` is what the cleared waves gave. */
-/** `floor` is the one he is on, `from` the one the outing began on, `wave` the waves cleared on this floor. */
+/** The smith's own trip to a dungeon. The weapon is off the shelf while it lasts; `loot` is what the cleared packs gave. */
+/** `floor` is the one he is on, `from` the one the outing began on, `wave` the packs cleared on this floor (hunting.ts: wavesOf when it is done). */
 export interface Hunt { dungeon: string; weapon: Weapon; breaks: boolean; floor: number; from: number; wave: number; loot: string[]; supplies: Supply[] }
 
 export interface HuntFloor {
   twist: 'start' | 'more' | 'mixed' | 'elite' | 'fast' | 'crowd' | 'tough' | 'all' | 'boss';
-  hp: number; dmg: number; speed: number; loot: number; waves: [a: number, b: number][][]; elite?: 'a' | 'b'; boss?: boolean;
+  hp: number; dmg: number; speed: number; loot: number; path: number; side: number; pack: [min: number, max: number]; b: number; elite?: 'a' | 'b'; boss?: boolean;
 }
 
 /**
@@ -55,11 +62,11 @@ export interface HuntMove {
 /** `hp` is in dungeon powers; `keep` the distance it likes from the smith; speeds in ground units per second. */
 export interface HuntMob { hp: number; speed: number; body: number; keep: number; fly?: boolean; rooted?: boolean; moves: HuntMove[] }
 export interface HuntPlace {
-  /** The open ground in the picture: at `y`, from `left` to `right` (all 0-1). */
-  ground: [y: number, left: number, right: number][];
   a: HuntMob; b: HuntMob; boss: HuntMob;
   /** Pieces of loot in a whole run of old; a floor gives its part of it (HUNT.floors). */
   loot: number;
+  /** The miniboss: `times` its life and blows (HUNT.elite), and which of the boss's blows it has besides the small one's. */
+  mini: { times: number; move: number };
 }
 
 export type HelperId = 'cat' | 'dwarf' | 'rabbit';
@@ -87,10 +94,12 @@ export interface GameState {
   hunt: Hunt | null; bosses: string[];
   /** The deepest floor he has cleared, by dungeon. */
   floors: Record<string, number>;
-  /** The dungeons opened to adventurers (the first needs none), and the next one once the guild has its weapon. */
-  paths: string[]; guild: string | null;
+  /** The dungeons opened to adventurers (the first needs none), the stage of the latest, and whether all is done. */
+  paths: string[]; stage: Stage; finished: boolean;
   /** The dungeons whose master's story has been seen, and the forge set in use ('' is the first forge). */
   stories: string[]; forgeSet: string;
+  /** The player's old save was put away (save.ts), and the news with its gift is still to come. */
+  restarted: boolean;
   settings: { music: boolean; sfx: boolean };
   /** 1-5. The weapons in `showcase` are on show: not on the shelf, so no one can be offered them. */
   shopSize: number; showcase: Weapon[]; pedlar: Pedlar;

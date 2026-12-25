@@ -4,13 +4,18 @@ import { ELEMENT_COLOR, art, metalTint, portraitKey, weaponKey } from '../art';
 import { ADVENTURERS, BOW_GRIPS, SAD, VILLAGERS, WEAPON_GRIP, type FigurePic, type GripPic } from '../poses';
 import { SPECIAL_LOOKS } from '../specialLooks';
 import { mix } from './palette';
+import { calm } from '../ui';
+import { type GestureName, type Pose, Idle, gestureLasts, gesturePose } from './gestures';
 
 /** `stand` is the old plain portrait, which boot always loads: it also takes the place of a pose that is missing. */
 export type PersonPose = 'ask' | 'ready' | 'win' | 'hurt' | 'happy' | 'sad' | 'stand';
 export type Look = { adventurer: number } | { villager: number } | { special: Special };
 
 /** How long each weapon is in a fist, in pixels of the figure pictures. */
-const LONG: Record<string, number> = { sword: 350, axe: 330, spear: 460, dagger: 250, hammer: 325, bow: 370 };
+const LONG: Record<string, number> = { sword: 350, axe: 330, spear: 460, dagger: 250, hammer: 325, bow: 370, twin: 270, great: 430, halberd: 480 };
+
+/** Heads or pairs of blades wide enough to hide a face. */
+const BROAD = new Set(['twin', 'great', 'halberd']);
 
 /** A bow stands nearly upright in the fist, this far off, its string towards the body. */
 export const BOW_TILT = 8;
@@ -24,6 +29,12 @@ const gripOf = (w: Weapon): { x: number; y: number } =>
   w.recipe.type === 'bow' ? BOW_GRIPS[Number(weaponKey(w.recipe, w.quality).slice(-1)) - 1]! : WEAPON_GRIP[w.recipe.type];
 
 export const weaponLong = (w: Weapon): number => LONG[w.recipe.type]!;
+
+/** A pair in one fist is two swords fanned: the picture of the two crossed is for showing the pair, not for holding it. */
+const inFist = (w: Weapon): Weapon => (w.recipe.type === 'twin' ? { ...w, recipe: { ...w.recipe, type: 'sword' } } : w);
+/** How far the second blade opens from the first, in degrees, and how long it is beside it. */
+const FAN = -34;
+const SECOND = 0.86;
 
 /** From the fist to the far end, in the same pixels: the pictures lie corner to corner. */
 const reachOf = (w: Weapon): number => weaponLong(w) * (w.recipe.type === 'bow' ? 0.62 : Math.hypot(1 - gripOf(w).x, gripOf(w).y) * 0.95);
@@ -99,10 +110,28 @@ export class Person {
   /** Light from the left and from the right. */
   left = 0xd8d0e0;
   right = 0xffe8cc;
+  /** Above the ground, on the screen: the walk's own bounce. */
+  lift = 0;
+  /** -1 to 1: how far the weapon has swung out with a step. */
+  swing = 0;
+  /** On the move, or in the middle of something: no shifting about or looking around. */
+  walking = false;
+  still = false;
+  private shade: Phaser.GameObjects.Image;
+  private idle = new Idle();
+  private doing: { name: GestureName; t: number; times: number } | null = null;
+  /** The way they are shown facing: it comes round to `flip`, not at once. */
+  private shown: number | null = null;
+  private armAngle = 0;
+  private readonly quiet = calm();
+  /** Out of step with one another. */
+  private rate = 0.88 + Math.random() * 0.26;
   private body: Phaser.GameObjects.Image;
   private glow: Phaser.GameObjects.Image;
   private arm: Phaser.GameObjects.Image;
   private fist: Phaser.GameObjects.Image;
+  /** The other sword of a pair, behind the first. */
+  private second: Phaser.GameObjects.Image;
   private weapon: Weapon | null = null;
   private veil: Phaser.GameObjects.Image | null = null;
   private squash = 0;
@@ -118,11 +147,13 @@ export class Person {
 
   constructor(private scene: Phaser.Scene, readonly look: Look, pose: PersonPose, depth: number, public x: number, public y: number, public size: number) {
     const img = () => scene.add.image(0, 0, '__DEFAULT').setVisible(false);
+    this.shade = img().setTexture('fx-dot').setTint(0x000000).setVisible(true);
     this.body = img().setVisible(true);
     this.glow = img().setTexture('fx-dot').setBlendMode('ADD');
     this.arm = img();
     this.fist = img();
-    this.box = scene.add.container(x, y, [this.glow, this.body, this.arm, this.fist]).setDepth(depth);
+    this.second = img();
+    this.box = scene.add.container(x, y, [this.shade, this.glow, this.body, this.second, this.arm, this.fist]).setDepth(depth);
     this.set(pose);
   }
 
@@ -132,6 +163,11 @@ export class Person {
   }
 
   set(pose: PersonPose): this {
+    // one pose gives way to the next with a short squash, not a swap of pictures
+    if (this.pic && pose !== this.pose) {
+      this.doing = null;
+      if (!this.quiet) this.kick(0.055);
+    }
     this.pose = pose;
     const wanted = poseOf(this.look, pose);
     if (wanted && this.scene.textures.exists(wanted.key)) this.pic = wanted;
@@ -159,27 +195,49 @@ export class Person {
     const { weapon, pic: p } = this;
     const on = !!weapon;
     this.arm.setVisible(on);
+    this.second.setVisible(weapon?.recipe.type === 'twin');
     this.fist.setVisible(on && !!p.fist && this.scene.textures.exists(p.fist.key));
     this.glow.setVisible(on && !!weapon!.element);
     if (!weapon) return;
-    const grip = gripOf(weapon);
+    const drawn = inFist(weapon);
+    const grip = gripOf(drawn);
     const bow = weapon.recipe.type === 'bow';
-    const size = weaponLong(weapon) * handSize(this.look);
+    const size = weaponLong(drawn) * handSize(this.look);
     // arms folded around it: it leans on the shoulder, behind them
     const tucked = p.handX === undefined;
     this.mirrored = bow && !tucked && p.handX! < p.faceX;
-    this.arm.setTexture(art(weaponKey(weapon.recipe, weapon.quality))).setFlipX(this.mirrored).setOrigin(this.mirrored ? 1 - grip.x : grip.x, grip.y);
+    this.arm.setTexture(art(weaponKey(drawn.recipe, weapon.quality))).setFlipX(this.mirrored).setOrigin(this.mirrored ? 1 - grip.x : grip.x, grip.y);
     this.arm.setScale(size / Math.max(this.arm.width, this.arm.height));
     // a bow's grip is its middle: on the shoulder it rides higher
     const at = tucked ? { x: p.w * (0.3 - p.footX), y: -p.h * 0.34 - (bow ? size * 0.22 : 0) } : { x: (p.handX! - p.footX) * p.w, y: (p.handY! - p.footY) * p.h };
     const turn = tucked ? -24 : bow ? p.bowTurn ?? bowTurn(p, this.mirrored) : p.gripAngle!;
-    this.box.moveTo(this.arm, tucked ? 1 : 2);
-    this.arm.setPosition(at.x, at.y).setAngle(turn + (this.mirrored ? 45 : -45));
+    this.arm.setPosition(at.x, at.y).setAngle((this.armAngle = turn + (this.mirrored ? 45 : -45)));
     const a = (this.aim = Phaser.Math.DegToRad(turn));
+    // the shade and the glow lie under the body; so does a broad weapon that would otherwise lie across the face
+    const other = Phaser.Math.DegToRad(turn + FAN);
+    const behind = tucked || this.overFace(weapon, at, a) || (drawn !== weapon && this.overFace(weapon, at, other));
+    if (behind) {
+      this.box.moveBelow(this.arm, this.body);
+      this.box.moveBelow(this.second, this.arm);
+    } else {
+      this.box.moveAbove(this.arm, this.body);
+      this.box.moveAbove(this.second, this.body);
+      this.box.moveBelow(this.second, this.arm);
+    }
+    if (drawn !== weapon) this.second.setTexture(this.arm.texture.key).setOrigin(grip.x, grip.y).setScale(this.arm.scale * SECOND).setPosition(at.x, at.y).setAngle(this.armAngle + FAN);
     const half = bow ? 0 : size * 0.34;
     this.glow.setPosition(at.x + Math.sin(a) * half, at.y - Math.cos(a) * half).setDisplaySize(size * 0.8, size * 1.5).setAngle(turn);
     if (weapon.element) this.glow.setTint(ELEMENT_COLOR[weapon.element]);
     if (p.fist) this.fist.setTexture(this.scene.textures.exists(p.fist.key) ? p.fist.key : '__DEFAULT').setOrigin(0).setPosition(p.fist.x - p.footX * p.w, p.fist.y - p.footY * p.h).setDisplaySize(p.fist.w, p.fist.h);
+  }
+
+  private overFace(w: Weapon, at: { x: number; y: number }, a: number): boolean {
+    if (!BROAD.has(w.recipe.type)) return false;
+    const p = this.pic;
+    const x = (p.faceX - p.footX) * p.w - at.x;
+    const y = (p.faceY - p.footY) * p.h - at.y;
+    const along = Phaser.Math.Clamp(x * Math.sin(a) - y * Math.cos(a), 0, reachOf(inFist(w)) * handSize(this.look));
+    return Math.hypot(x - Math.sin(a) * along, y + Math.cos(a) * along) < p.head * 0.5 + weaponLong(inFist(w)) * 0.12;
   }
 
   /** A point of the body (from the foot, in picture pixels) on the screen now. */
@@ -196,7 +254,7 @@ export class Person {
   tip(k = 0.94): { x: number; y: number } {
     if (!this.weapon) return this.hand();
     const a = this.aim;
-    const long = reachOf(this.weapon) * handSize(this.look) * k;
+    const long = reachOf(inFist(this.weapon)) * handSize(this.look) * k;
     return this.point(this.arm.x + Math.sin(a) * long, this.arm.y - Math.cos(a) * long);
   }
 
@@ -213,6 +271,18 @@ export class Person {
     const p = poseOf(this.look, pose) ?? this.pic;
     const [hx, hy] = [p.handX ?? 0.5, p.handY ?? 0.55];
     return { x: this.x + (hx - p.footX) * p.w * this.size * this.flip, y: this.y + (hy - p.footY) * p.h * this.size };
+  }
+
+  /** A movement of the whole body; `times` for the ones that repeat. None where less motion is asked for. */
+  gesture(name: GestureName, times = 1): this {
+    if (!this.quiet) this.doing = { name, t: 0, times };
+    return this;
+  }
+
+  /** Stops whatever the body is doing of its own. */
+  rest(): this {
+    this.doing = null;
+    return this;
   }
 
   /** `squash` below 0 stretches; `tilt` in degrees. */
@@ -232,16 +302,18 @@ export class Person {
   private colour(): void {
     const { flat, left: l, right: r } = this;
     if (flat !== null) {
-      for (const it of [this.body, this.arm, this.fist]) it.setTintFill(flat);
+      this.shade.setVisible(false);
+      for (const it of [this.body, this.second, this.arm, this.fist]) it.setTintFill(flat);
       this.glow.setAlpha(0);
       return;
     }
+    this.shade.setVisible(true);
     this.body.setTint(l, r, l, r);
     // the fist lies on the body: the light that falls on that part of it
     const p = this.pic;
     const across = (x: number) => mix(l, r, Phaser.Math.Clamp(x / p.w, 0, 1));
     if (p.fist) this.fist.setTint(across(p.fist.x), across(p.fist.x + p.fist.w), across(p.fist.x), across(p.fist.x + p.fist.w));
-    if (this.weapon) this.arm.setTint(metalTint(this.weapon.recipe.metal));
+    if (this.weapon) for (const it of [this.arm, this.second]) it.setTint(metalTint(this.weapon.recipe.metal));
     this.glow.setAlpha(0.5 + 0.14 * Math.sin(this.clock / 210));
   }
 
@@ -254,13 +326,36 @@ export class Person {
       this.tiltV += (-this.tilt * 380 - this.tiltV * 20) * s;
       this.tilt += this.tiltV * s;
     }
-    const pace = 0.7 + 0.3 * this.breath;
+    const pace = (0.7 + 0.3 * this.breath) * this.rate;
     const chest = Math.sin((this.clock * pace) / 340) * this.breath;
     const sway = Math.sin((this.clock * pace) / 490) * this.breath;
     const shake = this.tremble ? Math.sin(this.clock * 0.19) * this.tremble : 0;
-    this.box.setPosition(this.x + sway * 3 + shake, this.y);
-    this.box.setScale(this.size * this.flip * (1 + this.squash * 0.8 - chest * 0.004), this.size * (1 - this.squash + chest * 0.011));
-    this.box.setAngle(this.tilt + this.lean + sway * 0.7);
+
+    const stand = this.idle.step(dt, !this.quiet && !this.walking && !this.still && !this.doing);
+    let act: Pose | null = null;
+    if (this.doing) {
+      this.doing.t += dt;
+      act = gesturePose(this.doing.name, this.doing.t, this.doing.times);
+      if (this.doing.t >= gestureLasts(this.doing.name, this.doing.times)) this.doing = null;
+    }
+    // turning round takes a moment: they narrow, and widen facing the other way
+    this.shown = this.shown === null || this.quiet ? this.flip : this.shown + Phaser.Math.Clamp(this.flip - this.shown, -dt / 60, dt / 60);
+    const face = (this.shown < 0 ? -1 : 1) * Math.max(0.6, Math.abs(this.shown));
+
+    const squash = this.squash + (act?.squash ?? 0);
+    const lift = this.lift + (stand.lift + (act?.lift ?? 0)) * this.size;
+    const side = (stand.x + (act?.x ?? 0) * this.flip) * this.size;
+    this.box.setPosition(this.x + sway * 3 + shake + side, this.y - lift);
+    this.box.setScale(this.size * face * (1 + squash * 0.8 - chest * 0.004), this.size * (1 - squash + chest * 0.011));
+    this.box.setAngle(this.tilt + this.lean + sway * 0.7 + stand.angle + (act?.angle ?? 0) * this.flip);
+    // the shade stays where they stand: smaller and fainter as they rise off it
+    const up = Phaser.Math.Clamp(lift / (60 * this.size), -0.4, 1);
+    const p = this.pic;
+    this.shade.setPosition((0.5 - p.footX) * p.w, -p.h * 0.4 + lift / this.size).setDisplaySize(p.w * (1.05 - 0.18 * up), p.h * (0.86 - 0.1 * up)).setAlpha(0.3 - 0.14 * up);
+    if (this.weapon) {
+      this.arm.setAngle(this.armAngle + this.swing * 7);
+      this.second.setAngle(this.armAngle + FAN + this.swing * 9);
+    }
     this.colour();
   }
 

@@ -6,14 +6,17 @@ import { DUNGEONS } from '../core/data';
 import { alchemyOpen } from '../core/alchemy';
 import { type Upgrade, unlockedDungeons, upgrade } from '../core/game';
 import { huntReady } from '../core/hunting';
-import { guildRecipe, openPath, pathStatus } from '../core/paths';
+import { heartsOf } from '../core/expedition';
+import { guildRecipe, passStage, stageReward, stageStatus } from '../core/stages';
 import type { Adventurer, GameState } from '../core/types';
-import { t } from '../i18n';
+import { DEFAULT_HERO, DEFAULT_SHOP, t } from '../i18n';
 import { act, getState, onChange } from '../store';
 import { art, fit, lazyArt, matKeys, portraitKey, thumb, weaponPic } from '../view/art';
 import { padlock } from '../view/chains';
-import { PATH_CARD_H, bossKey, pathCard } from '../view/pathCard';
+import { bossKey, finishedCard, pathCard } from '../view/pathCard';
+import { gemKey } from '../view/stageArt';
 import { openGuildSheet } from './GuildSheet';
+import { livelyPortrait } from '../view/fx/portrait';
 import { UPGRADE_KEYS, upgradeCard, upgradeMissing } from '../view/upgradeCard';
 import { type ScrollList, scrollList, tabs } from '../view/list';
 import { NAV_HEIGHT, bottomNav } from '../view/nav';
@@ -30,7 +33,7 @@ import { HELPER_IDS, helperOpen, hireCost, hireHelper, switchHelper, trainCost, 
 import { HELPER_ART } from '../view/helperArt';
 import { HELPER_CARD_H, helperCard } from '../view/helperCard';
 import { hireAct } from '../view/hireAct';
-import { DEPTH, INK, button, calm, coinBar, drawPanel, enter, onShutdown, plate, toast, txt } from '../view/ui';
+import { DEPTH, INK, button, calm, coinBar, drawPanel, enter, onShutdown, fitText, plate, toast, txt } from '../view/ui';
 
 const TABS = ['people', 'dungeons', 'upgrades', 'helpers'] as const;
 const UPGRADES: Upgrade[] = ['furnace', 'anvil', 'shelf', 'tub', 'cauldron', 'bag'];
@@ -67,10 +70,12 @@ export class TownScene extends Phaser.Scene {
     // the ones who can be met are fetched whole, for the moment they are hired
     lazyArt(this, HELPER_IDS.filter(id => helperOpen(getState(), id)).flatMap(id => HELPER_ART[id]));
     // the quest's boss, and what the guild's weapon is made of
-    const next = pathStatus(getState());
-    if (!next) return;
-    const { recipe } = guildRecipe(getState(), next.weapon);
-    lazyArt(this, [bossKey(next.prev), ...matKeys([recipe.metal, recipe.core, recipe.grip])]);
+    const quest = stageStatus(getState());
+    if (!quest) return;
+    lazyArt(this, [bossKey(quest.dungeon)]);
+    if (!quest.weapon) return;
+    const { recipe } = guildRecipe(getState(), quest.weapon);
+    lazyArt(this, matKeys([recipe.metal, recipe.core, recipe.grip]));
   }
 
   create(): void {
@@ -114,7 +119,7 @@ export class TownScene extends Phaser.Scene {
     const shows = [
       // who is out, resting or waiting; the clock alone changes nothing here
       [s.town.map(a => [a, a.restUntil > Date.now()]), s.returned.map(r => r.adventurer.id)],
-      [s.cleared, s.returned.length, s.paths, s.guild, s.bosses, s.coins, s.shelf, s.tutorial, s.blessing.level],
+      [s.cleared, s.returned.length, s.paths, s.stage, s.finished, s.floors, s.town.map(a => a.level), s.bosses, s.coins, s.shelf, s.tutorial, s.blessing.level],
       [s.upgrades, s.coins, s.materials, s.blessing.level, s.shopSize, s.tutorial],
       // their clocks tick every second: only what a card shows
       [HELPER_IDS.map(id => [s.helpers[id].level, s.helpers[id].on]), s.coins, s.shopSize],
@@ -133,7 +138,10 @@ export class TownScene extends Phaser.Scene {
     });
     // his banner takes its room from the list, so that it covers nothing
     const room = (huntReady(s) ? 124 : 0) + (here ? 148 : 0);
-    this.list = scrollList(this, 20, 216, 680, this.scale.height - NAV_HEIGHT - 224 - room);
+    // the finished smith's title stands under the tabs
+    const rank = s.finished ? 96 : 0;
+    if (rank) this.bar.push(this.rankSign(s));
+    this.list = scrollList(this, 20, 216 + rank, 680, this.scale.height - NAV_HEIGHT - 224 - room - rank);
     this.y = 0;
     this.cardTop = 0;
     [() => this.people(s), () => this.dungeons(s), () => this.upgrades(s), () => this.helpers(s)][this.tab]();
@@ -142,6 +150,19 @@ export class TownScene extends Phaser.Scene {
     // a fresh tab slides its rows in from the side (never up or down: the list reads their height)
     if (!same) enter(this, this.list.content.list.slice(0, 9).map(row => [row]), 70, 0);
     this.drawPedlar(s, here);
+  }
+
+  /** The smith's highest title, on gold by the shop's name. */
+  private rankSign(s: GameState): Phaser.GameObjects.Container {
+    const gem = (x: number) => this.add.image(x, 0, gemKey(this, 'now')).setDisplaySize(62, 62);
+    const who = `${s.heroName || DEFAULT_HERO} · ${s.shopName || DEFAULT_SHOP}`;
+    return this.add.container(this.scale.width / 2, 256, [
+      plate(this, 0, 0, 660, 88, 'gold'),
+      gem(-282),
+      gem(282),
+      fitText(txt(this, 0, -15, t('finish.rank'), 34, INK.gold, { weight: 700, stroke: true }), 470),
+      fitText(txt(this, 0, 22, who, 23, INK.cream, { weight: 600, stroke: true }), 470),
+    ]);
   }
 
   private helpers(s: GameState): void {
@@ -261,9 +282,12 @@ export class TownScene extends Phaser.Scene {
   private person(s: GameState, a: Adventurer, atDoor: boolean): void {
     const left = (y: number, line: string, size = 26, color = INK.cream, weight: 400 | 700 = 400) =>
       txt(this, -168, y, line, size, color, { weight, origin: [0, 0.5] });
+    const frame = plate(this, -252, 0, 154, 162, 'slot-on');
+    const face = thumb(this, -252, 0, 128, portraitKey(a.look));
+    livelyPortrait(this, face, [frame, face], () => this.list!.inside());
     const items: Phaser.GameObjects.GameObject[] = [
-      plate(this, -252, 0, 154, 162, 'slot-on'),
-      thumb(this, -252, 0, 128, portraitKey(a.look)),
+      frame,
+      face,
       left(-58, `${a.name} · ${t(`race.${a.look}`)}`, 32, INK.gold, 700),
     ];
     if (atDoor) {
@@ -273,7 +297,7 @@ export class TownScene extends Phaser.Scene {
         : a.restUntil > Date.now() ? t('town.rest') : t('town.idle');
       items.push(
         left(-18, `${t('ret.level', { n: a.level })} · ${t('town.favourite', { type: t(`type.${a.favourite}`) })}`),
-        txt(this, 312, -18, '♥'.repeat(a.hearts) + '♡'.repeat(EXPEDITION.maxHearts - a.hearts), 30, INK.red, { origin: [1, 0.5] }),
+        txt(this, 312, -18, '♥'.repeat(heartsOf(a)) + '♡'.repeat(EXPEDITION.maxHearts - heartsOf(a)), 30, INK.red, { origin: [1, 0.5] }),
         left(20, `${t('town.record', { w: a.wins, f: a.fails })} · ${status}`, 26, INK.dim),
         left(58, a.weapon ? t('town.weapon', { name: weaponTitle(s, a.weapon) }) : t('town.noweapon'), 26, a.weapon ? INK.green : INK.dim),
       );
@@ -283,7 +307,8 @@ export class TownScene extends Phaser.Scene {
 
   private dungeons(s: GameState): void {
     const open = unlockedDungeons(s);
-    const next = pathStatus(s)?.id;
+    const quest = stageStatus(s);
+    const next = quest?.next;
     DUNGEONS.forEach((d, i) => {
       if (d.id === next) return this.quest(s);
       const isOpen = open.includes(d.id);
@@ -306,29 +331,38 @@ export class TownScene extends Phaser.Scene {
       }
       this.row(194, items);
     });
+    // the last dungeon opens nothing: its quest goes under it
+    // so does the card that says the climb is over
+    if (!next) this.quest(s);
   }
 
-  /** The next dungeon's quest, in its place in the list. */
+  /** The next dungeon's quest, in its place in the list; once the game is finished, the card that says so. */
   private quest(s: GameState): void {
-    const card = pathCard(this, s, {
+    const card = stageStatus(s) ? pathCard(this, s, {
       inside: () => this.list!.inside(),
       give: () => void openGuildSheet(this, () => this.scene.start('Forge')),
-      open: () => this.openPath(),
+      open: () => this.passStage(),
       hunt: dungeon => this.scene.start('HuntPick', { dungeon }),
-    });
-    card.y = this.y + PATH_CARD_H / 2;
+    }) : finishedCard(this);
+    const h = card.getData('h') as number;
+    card.y = this.y + h / 2;
     this.list!.content.add(card);
     this.cardTop = this.y;
-    this.y += PATH_CARD_H;
+    this.y += h;
   }
 
-  /** Paid and opened first, then shown: closing the game in the middle loses nothing. */
-  private openPath(): void {
+  /** Paid and rewarded first, then shown: closing the game in the middle loses nothing. */
+  private passStage(): void {
     const before = getState();
-    const id = pathStatus(before)!.id;
-    const after = act(openPath);
+    const q = stageStatus(before);
+    if (!q) return;
+    const reward = stageReward(before);
+    const after = act(passStage);
     if (after === before) return;
-    this.scene.launch('PathOpen', { id, riddle: after.alchemy.riddles.length > before.alchemy.riddles.length, onDone: () => this.scene.restart() });
+    const onDone = () => this.scene.restart();
+    if (q.n < 3) this.scene.launch('StagePass', { n: q.n, dungeon: q.dungeon, reward, onDone });
+    else if (q.next) this.scene.launch('PathOpen', { id: q.next, riddle: after.alchemy.riddles.length > before.alchemy.riddles.length, onDone });
+    else this.scene.launch('Finish', { onDone: () => this.scene.start('Shop') });
   }
 
   /** The shop's next size, first and largest. */

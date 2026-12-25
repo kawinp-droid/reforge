@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import v1 from './fixtures/save-v1.json';
 import { alchemyOpen } from '../src/core/alchemy';
-import { unlockedTypes } from '../src/core/blessing';
-import { noHelpers } from '../src/core/helpers';
+import { unlockedTypes, xpToNext } from '../src/core/blessing';
 import { ORDERS } from '../src/core/config';
 import { basePrice, weaponElement } from '../src/core/craft';
 import { BASE_MATERIALS, DUNGEONS, MATERIALS, NAMES, RECIPES, material } from '../src/core/data';
@@ -201,7 +199,7 @@ describe('handing over', () => {
   });
 
   it('grants a riddle for a level gained', () => {
-    const s = deliverOrder({ ...booked, blessing: { level: 1, xp: 59 } }, order.id, sword.id);
+    const s = deliverOrder({ ...booked, blessing: { level: 1, xp: xpToNext(1) - 1 } }, order.id, sword.id);
     expect(s.blessing.level).toBe(2);
     expect(s.alchemy.riddles).toHaveLength(1);
   });
@@ -232,14 +230,6 @@ describe('saves', () => {
   const load = (raw: unknown) => parseSave(JSON.stringify(raw)) as GameState;
   const json = (s: unknown) => JSON.parse(JSON.stringify(s));
 
-  it('brings a version 1 save up to date', () => {
-    expect(v1.v).toBe(1);
-    expect(v1.visitor.kind).toBe('adventurer');
-    expect(v1).not.toHaveProperty('orders');
-    expect(load(v1)).toEqual({ ...v1, v: 4, upgrades: { ...v1.upgrades, tub: 1, cauldron: 1, bag: 1 }, hunt: null, bosses: [], floors: {}, paths: [], guild: null, stories: [], forgeSet: '', orders: [], shopSize: 1, showcase: [], pedlar: { ms: 600_000, stall: null, riddles: 0 }, visitor: { ...v1.visitor, order: null }, helpers: noHelpers() });
-    expect(load({ ...v1, visitor: null }).visitor).toBeNull();
-  });
-
   it('round trips orders and a waiting client', () => {
     for (const s of [client, booked]) expect(load(s)).toEqual(json(s));
   });
@@ -262,7 +252,7 @@ describe('saves', () => {
     expect(parseSave({ ...booked, visitor: { kind: 'ghost', adventurerId: null, dungeon: null } })).toBeNull();
     expect(parseSave({ ...booked, visitor: {} })).toBeNull();
     expect(parseSave({ ...booked, coins: null })).toBeNull();
-    expect(parseSave({ ...booked, v: 5 })).toBe('newer');
+    expect(parseSave({ ...booked, v: 8 })).toBe('newer');
     expect(parseSave({ ...booked, v: 0 })).toBeNull();
   });
 });

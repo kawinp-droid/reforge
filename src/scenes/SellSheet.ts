@@ -7,8 +7,8 @@ import { t } from '../i18n';
 import { act, getState, onChange } from '../store';
 import { portraitKey, thumb, weaponPic } from '../view/art';
 import { type ScrollList, scrollList } from '../view/list';
-import { type Offer, sortedShelf, waitingFor, weaponTitle } from '../view/shopLogic';
-import { C, INK, button, drawPanel, enter, fitText, onShutdown, panel, plate, toast, txt } from '../view/ui';
+import { type Offer, riskWord, sortedShelf, waitingFor, weaponTitle } from '../view/shopLogic';
+import { C, INK, button, drawPanel, enter, fitText, onShutdown, panel, plate, popup, toast, txt } from '../view/ui';
 
 export interface SellSheet {
   /** The first sale button, for the tutorial to point at. */
@@ -18,7 +18,7 @@ export interface SellSheet {
 
 const DEPTH = 900; // under the tutorial, over the shop
 const ROW = 230;
-const RISK_SHOWN = 0.05;
+const RISK_INK = { safe: INK.green, risky: INK.gold, deadly: INK.red };
 
 /** How the sheet was closed. The save already holds it: what is shown after is only a show. */
 export type SheetEnd = { sold: { weapon: Weapon; price: number; chance: number | null }; message: string } | 'refused' | null;
@@ -34,6 +34,8 @@ export function openSellSheet(scene: Phaser.Scene, onClose: (end: SheetEnd) => v
   let list: ScrollList | null = null;
   let shown = '';
   let gone = false;
+  /** The question asked before a sale that is very likely to cost a life. */
+  let question: Phaser.GameObjects.Container | null = null;
 
   const keep = <T extends Phaser.GameObjects.GameObject & { setDepth(d: number): unknown }>(o: T, depth = DEPTH + 1): T => {
     o.setDepth(depth);
@@ -106,8 +108,12 @@ export function openSellSheet(scene: Phaser.Scene, onClose: (end: SheetEnd) => v
       const color = offer.chance >= 0.7 ? INK.green : offer.chance >= 0.45 ? INK.gold : INK.red;
       items.push(txt(scene, -184, 40, t('sell.chance', { n: Math.round(offer.chance * 100) }), 28, color, { weight: 600, origin: [0, 0.5] }));
     }
-    if ((offer.lossRisk ?? 0) > RISK_SHOWN) {
-      items.push(txt(scene, -184, 76, t('sell.risk', { n: Math.round(offer.lossRisk! * 100) }), 24, INK.red, { weight: 700, origin: [0, 0.5] }));
+    // a villager takes it home: nothing to risk
+    if (offer.lossRisk !== null) {
+      const { word, percent } = riskWord(offer.lossRisk);
+      const line = fitText(txt(scene, -172, 77, t(`sell.risk.${word}`, { n: percent }), 24, RISK_INK[word], { weight: 700, origin: [0, 0.5] }), 318);
+      // sunk into the panel, so that it is read before the button is pressed
+      items.push(plate(scene, -184 + (line.displayWidth + 24) / 2, 76, line.displayWidth + 24, 44, 'slot'), line);
     }
     // wanted for an order: it should not go by mistake
     if (waitingFor(getState(), weapon)) {
@@ -117,11 +123,46 @@ export function openSellSheet(scene: Phaser.Scene, onClose: (end: SheetEnd) => v
     }
     // low enough to clear a long line of materials
     const ok = button(scene, 244, 40, 144, t('sell.do'), () => {
-      if (inside()) trySell(weapon, offer);
+      if (!inside()) return;
+      if (offer.lossRisk !== null && riskWord(offer.lossRisk).word === 'deadly') ask(weapon, offer);
+      else trySell(weapon, offer);
     }, { h: 104 });
     items.push(ok);
     return scene.add.container(336, y, items).setData('h', ROW);
   };
+
+  const closeQuestion = () => {
+    question?.destroy();
+    question = null;
+  };
+
+  /** "Really?", naming who would go: the sale goes on only from here, on the numbers the player saw. */
+  function ask(weapon: Weapon, offer: Offer): void {
+    const s = getState();
+    const who = s.town.find(x => x.id === s.visitor?.adventurerId);
+    if (!who || offer.lossRisk === null) return trySell(weapon, offer);
+    closeQuestion();
+    const { percent } = riskWord(offer.lossRisk);
+    const x = width / 2;
+    const y = height / 2 + 20;
+    const layer = (question = popup(scene, 0.8));
+    const title = txt(scene, x, y - 112, t('sell.sure.title', { name: who.name }), 40, INK.gold, { weight: 700, stroke: true, wrap: 560 });
+    layer.add([
+      panel(scene, x, y, 640, 700, 'wood'),
+      plate(scene, x, y - 252, 188, 188, 'slot-on'),
+      thumb(scene, x, y - 252, 156, portraitKey(who.look)),
+      title,
+      // the weapon in question, and the chance in the same words as on the shelf
+      plate(scene, x - 200, y + 8, 132, 132, 'slot'),
+      weaponPic(scene, x - 200, y + 8, 116, weapon.recipe, weapon.quality, weapon.element),
+      txt(scene, x + 80, y + 8, t('sell.sure.text', { n: percent, name: who.name }), 30, INK.red, { weight: 700, wrap: 400 }),
+      button(scene, x, y + 148, 440, t('sell.sure.no'), closeQuestion, { h: 108 }),
+      button(scene, x, y + 270, 440, t('sell.sure.yes'), () => {
+        closeQuestion();
+        trySell(weapon, offer);
+      }, { h: 100, style: 'red' }),
+    ]);
+  }
 
   function draw(): void {
     const offers = sortedShelf(getState());
@@ -149,6 +190,7 @@ export function openSellSheet(scene: Phaser.Scene, onClose: (end: SheetEnd) => v
     if (gone) return;
     gone = true;
     off();
+    closeQuestion();
     list?.destroy();
     for (const o of [...parts, ...rows]) o.destroy();
   }

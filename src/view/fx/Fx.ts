@@ -73,6 +73,8 @@ export class Fx {
   hold = 0;
   private held = 0;
   private time = 0;
+  /** What the camera looks at: the upper left corner of the picture, for a scene larger than the screen. Shake comes on top. */
+  readonly follow = { x: 0, y: 0 };
 
   /** `depth`: above the figures and below the words. `back`: just behind the figures, for the ink picture. */
   constructor(private scene: Phaser.Scene, depth: number, back: number) {
@@ -89,8 +91,8 @@ export class Fx {
     for (let i = 0; i < 6; i++) this.bolts.push({ live: false, age: 0, life: 1, pts: [0, 0, 0, 0], color: 0, core: 0, width: 0, next: 0 });
     this.drawn = scene.add.graphics().setDepth(depth);
     this.lines = scene.add.image(0, 0, 'fx-lines').setVisible(false).setDepth(depth + 0.4).setBlendMode('ADD');
-    this.white = scene.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, 0xffffff).setVisible(false).setDepth(depth + 0.5);
-    this.paper = scene.add.rectangle(width / 2, height / 2, width * 1.3, height * 1.3, 0xffffff).setVisible(false).setDepth(back);
+    this.white = scene.add.rectangle(width / 2, height / 2, width * 1.2, height * 1.2, 0xffffff).setScrollFactor(0).setVisible(false).setDepth(depth + 0.5);
+    this.paper = scene.add.rectangle(width / 2, height / 2, width * 1.3, height * 1.3, 0xffffff).setScrollFactor(0).setVisible(false).setDepth(back);
     this.paperLines = scene.add.image(0, 0, 'fx-lines').setVisible(false).setDepth(back + 0.01).setTint(0x000000);
     this.depth = depth;
   }
@@ -385,7 +387,7 @@ export class Fx {
   punch(x: number, y: number, by: number): void {
     if (this.calm) return;
     const { width, height } = this.scene.scale;
-    this.scene.cameras.main.setOrigin(x / width, y / height);
+    this.scene.cameras.main.setOrigin((x - this.follow.x) / width, (y - this.follow.y) / height);
     this.zoom = Math.max(this.zoom, by);
   }
 
@@ -408,7 +410,7 @@ export class Fx {
     if (this.shakePx < 0.3) this.shakePx = 0;
     // swings from side to side, mostly up and down: a blow, not a buzz
     const turn = (this.shakeAt / 34) * Math.PI;
-    cam.setScroll(Math.sin(turn * 0.73) * this.shakePx * 0.55, Math.cos(turn) * this.shakePx);
+    cam.setScroll(this.follow.x + Math.sin(turn * 0.73) * this.shakePx * 0.55, this.follow.y + Math.cos(turn) * this.shakePx);
     cam.setZoom(1 + this.zoom + (this.calm ? 0 : this.held));
     cam.setRotation(this.lean);
     this.holdPins();

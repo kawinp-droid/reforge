@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { EXPEDITION, SHOP } from '../src/core/config';
+import { xpToLevel } from '../src/core/expedition';
 import { forge, newGame, setTutorial } from '../src/core/game';
 import type { Adventurer, GameState, Recipe, Return, Trip, Weapon } from '../src/core/types';
 import {
-  buyAll, discardAll, findReturn, gains, lineOf, mainReturn, shownCleared, sortedShelf, timeLeft, tripRows, visibleTown, weaponTitle,
+  buyAll, discardAll, findReturn, gains, lineOf, mainReturn, riskWord, shownCleared, sortedShelf, timeLeft, tripRows, visibleTown, weaponTitle,
 } from '../src/view/shopLogic';
 
 const T = 1_000_000;
@@ -110,14 +111,43 @@ describe('collecting the rest at once', () => {
 });
 
 describe('gains', () => {
-  it('counts a heart and a level only for a successful first trip', () => {
-    expect(gains(ret({}, { hearts: 2, level: 4 }))).toEqual({ heart: 2, level: 4, heartUp: true, levelUp: true });
-    expect(gains(ret({ firstTrip: false }, { hearts: 2 }))).toBeNull();
-    expect(gains(ret({ success: false }, { hearts: 2 }))).toBeNull();
+  const meadow = EXPEDITION.tripXp.meadow;
+  it('tells experience, bond, heart and level after a first trip', () => {
+    expect(gains(ret({}, { bond: 3, level: 4, xp: 0 }))).toEqual({ xp: meadow, bond: 1, heart: 1, level: 4, from: 3, heartUp: true, levelUp: true });
+    expect(gains(ret({}, { bond: 2, level: 4, xp: 1 }))).toEqual({ xp: meadow, bond: 1, heart: 0, level: 4, from: 4, heartUp: false, levelUp: false });
   });
-  it('claims no +1 at the cap', () => {
-    const g = gains(ret({}, { hearts: EXPEDITION.maxHearts, level: EXPEDITION.maxLevel }))!;
-    expect([g.heartUp, g.levelUp]).toEqual([false, false]);
+  it('tells experience and level for a repeat trip, but no bond and no new heart', () => {
+    expect(gains(ret({ firstTrip: false }, { bond: 3, level: 4, xp: 0 }))).toEqual({ xp: meadow, bond: 0, heart: 1, level: 4, from: 3, heartUp: false, levelUp: true });
+  });
+  it('counts several levels gained at once', () => {
+    // two levels up from 1, and one point over
+    const trip = xpToLevel(1) + xpToLevel(2) + 1;
+    expect(EXPEDITION.tripXp.ruins).toBeGreaterThanOrEqual(trip);
+    const spare = EXPEDITION.tripXp.ruins - xpToLevel(1) - xpToLevel(2);
+    const g = gains(ret({ dungeon: 'ruins', firstTrip: false }, { level: 3, xp: spare }))!;
+    expect([g.from, g.level, g.levelUp]).toEqual([1, 3, true]);
+  });
+  it('claims nothing after a failed trip or a loss', () => {
+    expect(gains(ret({ success: false }, { bond: 3 }))).toBeNull();
+    expect(gains(ret({ success: true, lost: true }, { bond: 3 }))).toBeNull();
+  });
+  it('claims no experience, level or heart at the cap', () => {
+    const g = gains(ret({}, { bond: 99, level: EXPEDITION.maxLevel, xp: 0 }))!;
+    expect([g.xp, g.heartUp, g.levelUp]).toEqual([0, false, false]);
+  });
+});
+
+describe('the word for a risk', () => {
+  it.each([
+    [0, 'safe', 0],
+    [0.001, 'safe', 1],
+    [0.049, 'safe', 4],
+    [0.05, 'risky', 5],
+    [0.199, 'risky', 19],
+    [0.2, 'deadly', 20],
+    [1, 'deadly', 100],
+  ])('%s is %s, shown as %i', (risk, word, percent) => {
+    expect(riskWord(risk as number)).toEqual({ word, percent });
   });
 });
 

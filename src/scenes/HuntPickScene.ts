@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { EXPEDITION, HUNT, SUPPLIES } from '../core/config';
 import { DUNGEONS, HUNTS, dungeon } from '../core/data';
 import { BEATS } from '../core/expedition';
-import { FLOORS, floorsCleared, huntBreaks, huntReady, huntWear, openFloor, openHunts } from '../core/hunting';
+import { FLOORS, floorLimit, floorsCleared, huntBreaks, huntReady, huntWear, openFloor, openHunts } from '../core/hunting';
 import { supplyCost } from '../core/supplies';
 import type { Supply, Weapon } from '../core/types';
 import { t } from '../i18n';
@@ -15,6 +15,7 @@ import { floorMap, mapKeys } from '../view/hunt/floorMap';
 import { HUNT_LOOKS } from '../view/hunt/looks';
 import { cutPieces, loadPieces, piece } from '../view/hunt/pieces';
 import { SUPPLY_PICS, supplyGlow, supplyIcon, tickIcon } from '../view/hunt/supplyIcons';
+import { shownPath } from '../view/pathLogic';
 import { takeData } from '../view/sceneData';
 import { weaponTitle } from '../view/shopLogic';
 import { music, sfx } from '../view/sound';
@@ -139,7 +140,7 @@ export class HuntPickScene extends Phaser.Scene {
     const d = dungeon(this.place);
     const all = DUNGEONS.filter(x => x.id in HUNTS);
     const wide = 700 / Math.max(3, all.length);
-    all.forEach((x, i) => this.tile(x.id, 360 + (i - (all.length - 1) / 2) * wide, 206, wide - 8, open.includes(x.id), i));
+    all.forEach((x, i) => this.tile(x.id, 360 + (i - (all.length - 1) / 2) * wide, 206, wide - 8, open.includes(x.id)));
 
     const cleared = floorsCleared(s, this.place);
     const tiers = d.drops.map(([tier]) => tier);
@@ -152,14 +153,28 @@ export class HuntPickScene extends Phaser.Scene {
     // a beaten boss gives its best only to a descent from high enough up
     const late = s.bosses.includes(this.place) && this.floor > HUNT.prizeFrom;
     const bottom = go - (late ? 110 : 66);
-    this.parts.push(...floorMap(this, 396, bottom, { dungeon: this.place, cleared, chosen: this.floor }, n => this.pickFloor(n)));
+    const map = floorMap(this, 396, bottom, { dungeon: this.place, cleared, chosen: this.floor }, n => this.pickFloor(n));
+    this.shutFloor(map, cleared);
+    this.parts.push(...map);
     if (late) this.band(360, go - 82, fitText(txt(this, 360, go - 82, t('hunt.map.late', { n: HUNT.prizeFrom }), 24, INK.red, { weight: 600 }), 660), 40);
     this.parts.push(button(this, 360, go, 520, t('hunt.map.go', { n: this.floor }), () => this.turn('gear'), { h: 100, size: 42 }));
     if (first) enter(this, this.parts.slice(0, all.length).map(o => [o]));
   }
 
+  /** The next floor down stays dark and locked while the stage has not opened it; the map only knows what is cleared. */
+  private shutFloor(map: Phaser.GameObjects.GameObject[], cleared: number): void {
+    const floor = cleared + 1;
+    if (floor > FLOORS || floor <= floorLimit(getState(), this.place)) return;
+    const stop = map.filter(o => o instanceof Phaser.GameObjects.Container).slice(0, FLOORS)[floor - 1] as Phaser.GameObjects.Container;
+    const r = 46;
+    const dark = this.add.graphics();
+    dark.fillStyle(0x2c2426).fillCircle(0, 0, r + 3);
+    dark.lineStyle(4, 0x55484a).strokeCircle(0, 0, r);
+    stop.add([dark, txt(this, 0, -2, String(floor), 38, INK.dim, { weight: 700, stroke: true }), piece(this, r - 12, -r + 14, 'lock', 0.3)]);
+  }
+
   private pickFloor(floor: number): void {
-    if (floor > openFloor(getState(), this.place)) return toast(this, t('hunt.map.locked', { n: floor - 1 }));
+    if (floor > openFloor(getState(), this.place)) return toast(this, t(floor > floorLimit(getState(), this.place) ? (floor > 5 ? 'hunt.map.stage.3' : 'hunt.map.stage.2') : 'hunt.map.locked', { n: floor - 1 }));
     if (floor === this.floor) return;
     sfx('tap');
     this.floor = floor;
@@ -251,7 +266,7 @@ export class HuntPickScene extends Phaser.Scene {
     return BEATS[w.element] === d.element ? EXPEDITION.elementWin : BEATS[d.element] === w.element ? EXPEDITION.elementLose : 1;
   }
 
-  private tile(id: string, x: number, y: number, w: number, open: boolean, i: number): void {
+  private tile(id: string, x: number, y: number, w: number, open: boolean): void {
     const on = id === this.place;
     const h = 170;
     const box = this.add.container(x, y, [plate(this, 0, 0, w, h, on ? 'slot-on' : 'slot')]);
@@ -268,8 +283,8 @@ export class HuntPickScene extends Phaser.Scene {
     }
     tappable(box, w, h, () => {
       if (!open) {
-        const prev = DUNGEONS.filter(d => d.id in HUNTS)[i - 1];
-        return toast(this, t('hunt.locked', { prev: t(`dungeon.${prev.id}`), name: t(`dungeon.${id}`) }));
+        sfx('tap');
+        return toast(this, this.missing(id));
       }
       if (on) return;
       sfx('tap');
@@ -279,6 +294,24 @@ export class HuntPickScene extends Phaser.Scene {
       this.draw();
     });
     this.parts.push(box);
+  }
+
+  /** What a closed dungeon still waits for; one further on waits for the path before it. */
+  private missing(id: string): string {
+    const q = shownPath(getState());
+    const name = t(`dungeon.${id}`);
+    if (!q || q.next !== id) return t('path.later', { prev: t(`dungeon.${DUNGEONS[DUNGEONS.findIndex(d => d.id === id) - 1].id}`) });
+    const prev = t(`dungeon.${q.dungeon}`);
+    const left = [
+      !q.trips || q.trips.done ? '' : t('hunt.need.clears', { prev, n: q.trips.need - q.trips.have }),
+      !q.levels || q.levels.done ? '' : t('path.levels', { n: q.levels.level }),
+      !q.floor || q.floor.done ? '' : q.n === 3 ? t('hunt.need.boss', { prev }) : t('path.floor', { n: q.floor.need }),
+      !q.weapon || q.weapon.done ? '' : t('hunt.need.weapon'),
+      !q.coins || q.coins.done ? '' : t('hunt.need.coins', { n: q.coins.need }),
+      // the stages still to come are waited for too
+      ...[1, 2, 3].filter(n => n > q.n).map(n => t(`path.stage.${n}`)),
+    ].filter(Boolean);
+    return left.length ? t('hunt.locked', { name, left: left.join(' · ') }) : t('hunt.locked.ready', { name });
   }
 
   private row(w: Weapon, y: number): void {

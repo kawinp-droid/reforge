@@ -1,9 +1,10 @@
 import { ALCHEMY } from './config';
-import type { AlchemyRecipe, Dungeon, HuntPlace, Material, Pair, Reagent, Slot, Trait, WeaponType } from './types';
+import type { AlchemyRecipe, Dungeon, HuntPlace, Material, Pair, Quality, Reagent, Slot, Trait, WeaponType } from './types';
 
 export { NAMES } from '../i18n';
 
-export const WEAPON_TYPES: WeaponType[] = ['dagger', 'sword', 'axe', 'spear', 'hammer', 'bow'];
+export const QUALITIES: Quality[] = ['rough', 'normal', 'good', 'superb', 'masterpiece'];
+export const WEAPON_TYPES: WeaponType[] = ['dagger', 'sword', 'axe', 'spear', 'hammer', 'bow', 'twin', 'great', 'halberd'];
 
 const m = (slot: Slot, id: string, tier: Material['tier'], power: number, durability: number, beauty: number, ...traits: Trait[]): Material =>
   ({ id, slot, tier, share: { power, durability, beauty }, traits });
@@ -119,55 +120,51 @@ export const DUNGEONS: Dungeon[] = [
 /** The dungeons the smith can hunt in himself. Each boss beaten opens the next. */
 export const HUNTS: Record<string, HuntPlace> = {
   meadow: {
-    ground: [[0.2, 0.2, 0.8], [0.3, 0.14, 0.82], [0.38, 0.2, 0.72], [0.45, 0.22, 0.76], [0.58, 0.19, 0.84], [0.7, 0.2, 0.82], [0.8, 0.2, 0.84]],
     // the jelly spits a slow shot from afar; the boar charges along a marked line
     a: { hp: 1.5, speed: 70, body: 36, keep: 250, moves: [{ kind: 'shots', wind: 0.55, rest: 1.9, range: 430, dmg: 11, n: 1, speed: 235, size: 15 }] },
     b: { hp: 2.2, speed: 115, body: 38, keep: 150, moves: [{ kind: 'dash', wind: 0.75, rest: 1.7, range: 330, dmg: 14, len: 430, speed: 640, size: 40 }] },
     boss: {
-      hp: 30, speed: 80, body: 88, keep: 120, moves: [
-        { kind: 'slam', wind: 0.8, rest: 1.1, range: 250, dmg: 20, size: 165 },
-        { kind: 'dash', wind: 0.95, rest: 1.3, range: 800, dmg: 22, len: 640, speed: 760, size: 85 },
-        { kind: 'drop', wind: 1.0, rest: 1.2, range: 900, dmg: 16, n: 4, more: 3, size: 78 },
+      hp: 32, speed: 80, body: 88, keep: 120, moves: [
+        { kind: 'slam', wind: 0.8, rest: 1.1, range: 250, dmg: 21, size: 165 },
+        { kind: 'dash', wind: 0.95, rest: 1.3, range: 800, dmg: 24, len: 640, speed: 760, size: 85 },
+        { kind: 'drop', wind: 1.0, rest: 1.2, range: 900, dmg: 17, n: 4, more: 3, size: 78 },
       ],
     },
-    loot: 12,
+    loot: 12, mini: { times: 1.15, move: 0 },
   },
   mine: {
-    ground: [[0.2, 0.3, 0.7], [0.25, 0.24, 0.8], [0.35, 0.2, 0.78], [0.45, 0.24, 0.8], [0.55, 0.24, 0.82], [0.65, 0.2, 0.84], [0.8, 0.18, 0.84]],
     // the bat swoops through him in a curve; the ore lump slams a marked circle
-    a: { hp: 1.1, speed: 135, body: 34, keep: 190, fly: true, moves: [{ kind: 'swoop', wind: 0.6, rest: 2.6, range: 380, dmg: 9, speed: 470 }] },
-    b: { hp: 2.4, speed: 78, body: 42, keep: 90, moves: [{ kind: 'slam', wind: 0.8, rest: 1.7, range: 165, dmg: 15, size: 112 }] },
+    a: { hp: 1.1, speed: 135, body: 34, keep: 190, fly: true, moves: [{ kind: 'swoop', wind: 0.6, rest: 2.6, range: 380, dmg: 8, speed: 470 }] },
+    b: { hp: 2.4, speed: 78, body: 42, keep: 90, moves: [{ kind: 'slam', wind: 0.9, rest: 1.7, range: 165, dmg: 17, size: 104 }] },
     boss: {
-      hp: 27, speed: 70, body: 92, keep: 130, moves: [
-        { kind: 'slam', wind: 0.9, rest: 1.2, range: 270, dmg: 20, size: 175 },
-        { kind: 'lines', wind: 0.95, rest: 1.3, range: 900, dmg: 17, n: 3, more: 2, spread: 0.5, len: 760, size: 36 },
-        { kind: 'ring', wind: 1.15, rest: 1.3, range: 420, dmg: 18, inner: 175, size: 330 },
+      hp: 28, speed: 70, body: 92, keep: 130, moves: [
+        { kind: 'slam', wind: 1, rest: 1.2, range: 270, dmg: 28, size: 160 },
+        { kind: 'lines', wind: 0.95, rest: 1.3, range: 900, dmg: 25, n: 3, more: 2, spread: 0.5, len: 760, size: 36 },
+        { kind: 'ring', wind: 1.15, rest: 1.3, range: 420, dmg: 26, inner: 175, size: 330 },
       ],
     },
-    loot: 23,
+    loot: 23, mini: { times: 1.4, move: 1 },
   },
   firecave: {
-    ground: [[0.2, 0.25, 0.72], [0.3, 0.18, 0.8], [0.4, 0.2, 0.78], [0.48, 0.22, 0.8], [0.6, 0.2, 0.85], [0.78, 0.15, 0.85]],
     // the salamander lobs fire onto a marked spot; the burning skull spits a fan of three
-    a: { hp: 1.6, speed: 85, body: 40, keep: 260, moves: [{ kind: 'drop', wind: 0.95, rest: 2.2, range: 420, dmg: 13, n: 1, size: 74 }] },
-    b: { hp: 1.7, speed: 95, body: 36, keep: 230, fly: true, moves: [{ kind: 'shots', wind: 0.7, rest: 2.5, range: 400, dmg: 9, n: 3, spread: 0.8, speed: 240, size: 15 }] },
+    a: { hp: 1.6, speed: 85, body: 40, keep: 260, moves: [{ kind: 'drop', wind: 0.95, rest: 2.2, range: 420, dmg: 11, n: 1, size: 74 }] },
+    b: { hp: 1.7, speed: 95, body: 36, keep: 230, fly: true, moves: [{ kind: 'shots', wind: 0.7, rest: 2.5, range: 400, dmg: 8, n: 3, spread: 0.8, speed: 240, size: 15 }] },
     boss: {
-      hp: 30, speed: 75, body: 95, keep: 130, moves: [
-        { kind: 'leap', wind: 1.2, rest: 1.2, range: 330, dmg: 22, size: 145 },
-        { kind: 'drop', wind: 1.0, rest: 1.2, range: 900, dmg: 12, n: 4, more: 3, size: 76 },
-        { kind: 'shots', wind: 0.8, rest: 1.3, range: 900, dmg: 8, n: 5, more: 2, spread: 1.7, speed: 230, size: 16 },
+      hp: 32, speed: 75, body: 95, keep: 130, moves: [
+        { kind: 'leap', wind: 1.2, rest: 1.2, range: 330, dmg: 20, size: 145 },
+        { kind: 'drop', wind: 1.0, rest: 1.2, range: 900, dmg: 11, n: 4, more: 3, size: 76 },
+        { kind: 'shots', wind: 0.8, rest: 1.3, range: 900, dmg: 7, n: 5, more: 2, spread: 1.7, speed: 230, size: 16 },
       ],
     },
-    loot: 25,
+    loot: 25, mini: { times: 1.6, move: 1 },
   },
   swamp: {
-    ground: [[0.2, 0.25, 0.7], [0.3, 0.17, 0.77], [0.36, 0.25, 0.72], [0.45, 0.3, 0.8], [0.55, 0.2, 0.72], [0.65, 0.2, 0.7], [0.78, 0.2, 0.8]],
     // the plant is rooted: it lashes a marked line near by and spits from afar; the masked frog leaps onto him
     a: { hp: 2.2, speed: 0, body: 42, keep: 0, rooted: true, moves: [
-      { kind: 'lines', wind: 0.75, rest: 1.7, range: 230, dmg: 20, len: 270, size: 38 },
-      { kind: 'shots', wind: 0.6, rest: 3.2, range: 480, dmg: 7, n: 1, speed: 200, size: 16 },
+      { kind: 'lines', wind: 0.75, rest: 1.7, range: 230, dmg: 34, len: 270, size: 38 },
+      { kind: 'shots', wind: 0.6, rest: 3.2, range: 480, dmg: 12, n: 1, speed: 200, size: 16 },
     ] },
-    b: { hp: 2, speed: 105, body: 38, keep: 170, moves: [{ kind: 'leap', wind: 0.9, rest: 2.8, range: 300, dmg: 11, size: 80 }] },
+    b: { hp: 2, speed: 105, body: 38, keep: 170, moves: [{ kind: 'leap', wind: 0.9, rest: 2.8, range: 300, dmg: 21, size: 80 }] },
     boss: {
       hp: 32, speed: 70, body: 95, keep: 130, moves: [
         { kind: 'lines', wind: 0.95, rest: 1.2, range: 900, dmg: 16, n: 3, more: 2, spread: 0.55, len: 760, size: 38 },
@@ -175,21 +172,20 @@ export const HUNTS: Record<string, HuntPlace> = {
         { kind: 'slam', wind: 0.9, rest: 1.1, range: 280, dmg: 19, size: 170 },
       ],
     },
-    loot: 20,
+    loot: 20, mini: { times: 1.2, move: 2 },
   },
   ruins: {
-    ground: [[0.2, 0.22, 0.72], [0.35, 0.25, 0.72], [0.45, 0.2, 0.76], [0.6, 0.22, 0.78], [0.78, 0.2, 0.78]],
     // the rune stone burns a long marked line; the gargoyle swoops, fast
-    a: { hp: 2.3, speed: 60, body: 40, keep: 300, fly: true, moves: [{ kind: 'lines', wind: 1, rest: 3, range: 440, dmg: 10, len: 520, size: 34 }] },
-    b: { hp: 1.9, speed: 125, body: 38, keep: 200, fly: true, moves: [{ kind: 'swoop', wind: 0.65, rest: 3.4, range: 380, dmg: 8, speed: 470 }] },
+    a: { hp: 2.3, speed: 60, body: 40, keep: 300, fly: true, moves: [{ kind: 'lines', wind: 1, rest: 3, range: 440, dmg: 14, len: 520, size: 34 }] },
+    b: { hp: 1.9, speed: 125, body: 38, keep: 200, fly: true, moves: [{ kind: 'swoop', wind: 0.65, rest: 3.4, range: 380, dmg: 11, speed: 470 }] },
     boss: {
       hp: 36, speed: 72, body: 98, keep: 130, moves: [
-        { kind: 'slam', wind: 0.9, rest: 1.1, range: 290, dmg: 22, size: 180 },
-        { kind: 'lines', wind: 1.0, rest: 1.2, range: 900, dmg: 19, n: 5, more: 2, spread: 0.6, len: 760, size: 36 },
-        { kind: 'drop', wind: 1.05, rest: 1.3, range: 900, dmg: 14, n: 5, more: 3, size: 76 },
+        { kind: 'slam', wind: 0.9, rest: 1.1, range: 290, dmg: 19, size: 180 },
+        { kind: 'lines', wind: 1.0, rest: 1.2, range: 900, dmg: 16, n: 5, more: 2, spread: 0.6, len: 760, size: 36 },
+        { kind: 'drop', wind: 1.05, rest: 1.3, range: 900, dmg: 12, n: 5, more: 3, size: 76 },
       ],
     },
-    loot: 17,
+    loot: 17, mini: { times: 1.2, move: 0 },
   },
 };
 

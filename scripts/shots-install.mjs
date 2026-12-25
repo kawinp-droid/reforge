@@ -126,6 +126,21 @@ export async function playInstall({ browser, url, save, t, watch }) {
       await p.quiet('"not now" holds for a week');
     }),
     phone('installed', { ua: IPHONE, standalone: true }, p => p.quiet('an installed game does not ask')),
+    phone('player of an earlier version', { ua: IPHONE, standalone: true, size: SHORT, save: JSON.stringify({ ...save, v: 6 }) }, async p => {
+      const stored = key => p.page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+      await p.tap('Title', t('title.start'));
+      await p.see('Title', t('restart.take'));
+      await p.shot('restart');
+      await p.tap('Title', t('restart.take'));
+      await p.page.waitForFunction(() => window.__reforge.game.scene.isActive('Intro'));
+      const now = await stored('reforge.save');
+      assert.deepEqual([now.v, now.restarted, now.introDone, now.coins], [7, false, false, 250], 'a new game with the gift');
+      assert.equal((await stored('reforge.save.old')).coins, save.coins, 'the old save is kept on the phone');
+      await p.load();
+      await p.tap('Title', t('title.start'));
+      await p.page.waitForFunction(() => window.__reforge.game.scene.isActive('Intro'));
+      assert.equal(await p.find('Title', t('restart.take')), null, 'the news comes once');
+    }),
     phone('android without an offer', { ua: ANDROID, save: played }, async p => {
       await p.quiet('it may be installed already');
       await p.tap('Title', t('title.start'));

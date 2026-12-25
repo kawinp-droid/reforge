@@ -16,6 +16,8 @@ const TILT = HUNT.tilt;
 const HEAD = 130 / 176;
 /** How high over the ground a shot flies. */
 const UP = 46;
+/** The heavy blades leave a broad light. */
+export const WIDE: ReadonlySet<WeaponType> = new Set<WeaponType>(['axe', 'great', 'halberd']);
 
 interface Slash { box: Phaser.GameObjects.Container; dark: Phaser.GameObjects.Image; light: Phaser.GameObjects.Image; age: number; life: number; from: number; to: number; size: number; kind: 'turn' | 'thrust' | 'crack' }
 interface Num { box: Phaser.GameObjects.Container; digits: Phaser.GameObjects.Image[]; age: number; live: boolean; x: number; y: number; vx: number; size: number }
@@ -59,16 +61,16 @@ export class Scenery {
     const s = this.slashes[(this.slashAt = (this.slashAt + 1) % this.slashes.length)];
     const w = HUNT.weapon[type];
     s.kind = type === 'spear' ? 'thrust' : type === 'hammer' ? 'crack' : 'turn';
-    const key = s.kind === 'thrust' ? 'hunt-thrust' : s.kind === 'crack' ? 'hunt-crack' : type === 'axe' ? 'hunt-slash-wide' : 'hunt-slash';
+    const key = s.kind === 'thrust' ? 'hunt-thrust' : s.kind === 'crack' ? 'hunt-crack' : WIDE.has(type) ? 'hunt-slash-wide' : 'hunt-slash';
     const side = turned ? -1 : 1;
     s.age = 0;
-    s.life = s.kind === 'crack' ? 0.75 : type === 'axe' ? 0.27 : type === 'dagger' ? 0.15 : 0.2;
+    s.life = s.kind === 'crack' ? 0.75 : WIDE.has(type) ? 0.27 : type === 'dagger' || type === 'twin' ? 0.15 : 0.2;
     s.from = s.kind === 'turn' ? aim - 0.75 * side : aim;
     s.to = s.kind === 'turn' ? aim + 0.3 * side : aim;
     s.size = s.kind === 'thrust' ? (w.reach + 75) / 512 : s.kind === 'crack' ? (w.arc * 1.15) / 250 : (w.reach + 38) / 250;
     // in front of him when he strikes down the screen, behind him when up
     s.box.setPosition(x, y * TILT - (s.kind === 'crack' ? 0 : 58)).setVisible(true);
-    s.box.setDepth(s.kind === 'crack' ? 2.5 : sin(aim) < -0.5 ? 9.9 : 29);
+    s.box.setDepth(s.kind === 'crack' ? 2.5 : sin(aim) < -0.5 ? 9.995 + (y * TILT) / 1000 : 25);
     for (const img of [s.dark, s.light]) img.setTexture(key).setOrigin(s.kind === 'thrust' ? 0 : 0.5, 0.5).setFlipY(turned);
     s.dark.setTint(s.kind === 'crack' ? 0x1a0d10 : this.palette.mid);
     s.light.setTint(s.kind === 'crack' ? this.palette.mid : this.palette.hot);

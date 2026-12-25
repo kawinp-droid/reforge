@@ -33,7 +33,12 @@ const LAYER = { paper: 0.5, rays: 1, hero: 2, weapon: 3, fist: 3.2, low: 4, fx: 
 /** Where the fist holds each weapon, 0-1 in its picture, and how its handle is drawn there, in degrees from straight up. */
 const GRIP: Record<string, [number, number, number]> = {
   dagger: [0.15, 0.85, 45], sword: [0.13, 0.87, 45], axe: [0.2, 0.8, 45], hammer: [0.2, 0.8, 45], spear: [0.3, 0.7, 45],
+  great: [0.16, 0.84, 45], halberd: [0.3, 0.7, 45],
 };
+/** The long ones are held up larger than the rest. */
+const BIGGER: Record<string, number> = { great: 1.1, halberd: 1.1 };
+/** Twin blades are two swords fanned in the one fist: their own picture is a crossed pair, which would lie over his face. */
+const FAN = -38;
 const FALL_MS = 250;
 
 export interface ForgeOutcome { weapon: Weapon; levelsGained: number; newPair: string | null }
@@ -175,9 +180,11 @@ export class ForgeResultScene extends Phaser.Scene {
 
   private makeWeapon(size: number): Phaser.GameObjects.Container {
     const { recipe, quality, element } = this.out.weapon;
-    const key = weaponKey(recipe, quality);
+    const twin = recipe.type === 'twin';
+    const key = weaponKey(twin ? { type: 'sword' } : recipe, quality);
     const bow = recipe.type === 'bow' ? BOW_GRIPS[Number(key.slice(-1)) - 1] : null;
-    const [gx, gy, drawn] = GRIP[recipe.type] ?? GRIP.sword;
+    const [gx, gy, drawn] = GRIP[twin ? 'sword' : recipe.type] ?? GRIP.sword;
+    size *= BIGGER[recipe.type] ?? 1;
     // a bow is held at its middle, nearly upright; turned over, so that its belly faces away from him
     const pic = this.add.image(0, 0, art(key)).setTint(metalTint(recipe.metal));
     if (bow) pic.setFlipX(true).setOrigin(1 - bow.x, bow.y).setAngle(45 - BOW_TILT);
@@ -186,7 +193,9 @@ export class ForgeResultScene extends Phaser.Scene {
     // its element shines behind him, not over his face
     this.halo = element && this.add.image(0, -900, 'fx-dot').setDisplaySize(size * 1.6, size * 1.6).setTint(ELEMENT_COLOR[element]).setAlpha(0.6).setBlendMode('ADD').setDepth(LAYER.rays);
     // over his palm and wrist, under his fingers
-    return this.add.container(0, 0, [pic]).setDepth(LAYER.weapon);
+    const held = this.add.container(0, 0, [pic]).setDepth(LAYER.weapon);
+    if (twin) held.addAt(this.add.image(0, 0, art(key)).setTint(metalTint(recipe.metal)).setOrigin(gx, gy).setAngle(pic.angle + FAN).setScale(pic.scale * 0.86), 0);
+    return held;
   }
 
   private middle(): { x: number; y: number } {

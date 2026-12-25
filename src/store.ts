@@ -45,8 +45,8 @@ export function createStore(env: Env) {
     const raw = peek();
     if (!raw || raw === seen) return;
     const other = parseSave(raw);
-    // `set` leaves a newer version's save alone
-    if (other === 'newer') return;
+    // `set` leaves a newer version's save alone; one from before the fresh start is written over
+    if (other === 'newer' || other === 'old') return;
     if (!other) {
       try {
         env.storage.setItem(BAD_KEY, raw);
@@ -102,7 +102,7 @@ export function createStore(env: Env) {
       const now = env.now();
       // later than the old save whatever the clock says, or the cloud could not tell them apart
       const savedAt = Math.max(now, prev.savedAt + 1);
-      set({ ...newGame(now, env.seed()), settings: prev.settings, savedAt, syncedAt: keepSync ? prev.syncedAt : null }, true);
+      set({ ...newGame(now, env.seed()), settings: prev.settings, restarted: prev.restarted, savedAt, syncedAt: keepSync ? prev.syncedAt : null }, true);
       return true;
     },
     onChange(fn: Listener): () => void {

@@ -13,7 +13,7 @@ import { ADVENTURERS } from '../view/poses';
 import { takeData } from '../view/sceneData';
 import { buyAll, discardAll, findReturn, gains, lootTier, mainReturn, weaponTitle } from '../view/shopLogic';
 import { duck, music, sfx } from '../view/sound';
-import { INK, button, coinBar, drawPanel, onShutdown, panel, txt, type Button } from '../view/ui';
+import { INK, button, coinBar, drawPanel, fitText, onShutdown, panel, plate, txt, type Button } from '../view/ui';
 import { ReturnStage, flying } from './return/stage';
 
 const GRAND_TIER = 4;
@@ -207,7 +207,7 @@ export class ReturnScene extends Phaser.Scene {
     const y = this.stage!.line;
     const gap = slam ? 80 : 160;
     this.line(y + 36, a.name, 50, INK.gold, delay, 700, slam);
-    this.line(y + 77, `${t(`race.${a.look}`)} · ${t('ret.level', { n: a.level - (gains(this.entry)?.levelUp ? 1 : 0) })}`, 26, INK.dim, delay + gap, 400);
+    this.line(y + 77, `${t(`race.${a.look}`)} · ${t('ret.level', { n: gains(this.entry)?.from ?? a.level })}`, 26, INK.dim, delay + gap, 400);
     this.line(y + 113, sentence, 32, color, delay + gap * 2, 600, slam);
     if (trip.breaks && !trip.lost) this.line(y + 146, t('ret.broke'), 26, INK.red, delay + gap * 3);
   }
@@ -274,16 +274,29 @@ export class ReturnScene extends Phaser.Scene {
     else stage.toss(flying(this, item.id), box, color, tier, last);
   }
 
-  // ---- what it did to the bond ----
+  // ---- what it did to them ----
 
+  /** Bond on the left, level on the right, and under each what this trip added. */
   private countGains(): void {
     const g = gains(this.entry)!;
     const { play, fx } = this.stage!;
-    const y = this.scale.height - 196;
+    const mid = this.scale.width / 2;
+    const top = this.scale.height - 184;
+    const y = top - 16;
+    const under = top + 22;
+    const board = plate(this, mid, top, 692, 82, 'dark').setDepth(5.4).setAlpha(0);
+    const gem = this.add.image(mid, top, 'ui-ico-gem').setDisplaySize(44, 44).setDepth(5.45).setAlpha(0);
+    play.span(0, 160, k => {
+      board.setAlpha(k);
+      gem.setAlpha(k);
+    });
+    const left = 184;
+    const right = 536;
     const before = g.heartUp ? g.heart - 1 : g.heart;
-    this.line(y, t(g.heartUp ? 'ret.hearts' : 'ret.hearts.full'), 26, INK.dim, 0, 400).setX(78 + 34);
+    const bond = g.bond ? t('ret.bond', { n: g.bond }) : t(g.heart < EXPEDITION.maxHearts ? 'ret.hearts' : 'ret.hearts.full');
+    this.line(under, bond, 22, g.bond ? '#ffb0c0' : INK.dim, 120, 600).setX(left);
     for (let i = 0; i < EXPEDITION.maxHearts; i++) {
-      const heart = txt(this, 216 + i * 42, y, i < before ? '♥' : '♡', 44, i < before ? INK.red : INK.dim, { stroke: true }).setDepth(5.5).setScale(0);
+      const heart = txt(this, left + (i - (EXPEDITION.maxHearts - 1) / 2) * 44, y, i < before ? '♥' : '♡', 38, i < before ? INK.red : INK.dim, { stroke: true }).setDepth(5.5).setScale(0);
       play.span(i * 28, 130, k => heart.setScale(k), EASE.back);
       if (i !== before || !g.heartUp) continue;
       play.at(250, () => heart.setText('♥').setColor(INK.red).setDepth(5.6));
@@ -297,18 +310,20 @@ export class ReturnScene extends Phaser.Scene {
         fx.sparks(heart.x, heart.y, 16, { core: 0xffe0e0, hot: 0xff6a70, mid: 0xd83a4a, deep: 0x401018 }, { spread: 360, speed: 480, size: 0.4, gravity: 300, life: 360 });
       });
     }
-    const x = 566;
-    const level = this.line(y, t('ret.level', { n: g.levelUp ? g.level - 1 : g.level }), 34, INK.cream, 0, 700).setX(x);
+    // alone on its side, the level stands in the middle of the board's height
+    const at = g.xp ? y : top;
+    const level = this.line(at, t('ret.level', { n: g.from }), 32, INK.cream, 0, 700).setX(right);
+    if (g.xp) this.line(under, t('ret.xp', { n: g.xp }), 22, '#aee8ff', 200, 600).setX(right);
     if (!g.levelUp) return;
-    play.at(480, () => level.setText(t('ret.level.up', { from: g.level - 1, to: g.level })).setColor(INK.gold));
+    play.at(480, () => level.setText(t('ret.level.up', { from: g.from, to: g.level })).setColor(INK.gold));
     play.span(481, 90, k => level.setScale(2.1 - 1.25 * k), EASE.fall);
     play.span(572, 170, k => level.setScale(0.85 + 0.15 * k), EASE.back);
     play.show(570, () => {
       sfx('levelup');
       this.stage!.cheer();
       fx.shake(9);
-      fx.shockRing(x, y, 210, 0xffd35a, { squash: 0.45, life: 340 });
-      fx.sparks(x, y, 22, { core: 0xffffff, hot: 0xffd35a, mid: 0xe08a20, deep: 0x40200a }, { angle: -90, spread: 200, speed: 760, size: 0.5, gravity: 700, life: 460 });
+      fx.shockRing(right, at, 210, 0xffd35a, { squash: 0.45, life: 340 });
+      fx.sparks(right, at, 22, { core: 0xffffff, hot: 0xffd35a, mid: 0xe08a20, deep: 0x40200a }, { angle: -90, spread: 200, speed: 760, size: 0.5, gravity: 700, life: 460 });
     });
   }
 
@@ -395,13 +410,22 @@ export class ReturnScene extends Phaser.Scene {
       if (trip.lost) face.setTint(0x8c9cbc).setAlpha(0.75);
       const items: Phaser.GameObjects.GameObject[] = [
         g, face,
-        txt(this, -188, trip.lost ? -34 : -28, a.name, 34, INK.cream, { weight: 700, origin: [0, 0.5] }),
+        txt(this, -188, trip.lost ? -34 : trip.success ? -36 : -28, a.name, 34, INK.cream, { weight: 700, origin: [0, 0.5] }),
       ];
       if (trip.lost) {
         items.push(txt(this, -188, 8, t('ret.row.lost', { n: a.wins + a.fails + 1 }), 26, '#c9d6f2', { origin: [0, 0.5] }));
         if (a.weapon) items.push(txt(this, -188, 44, `${t('ret.carried')} · ${weaponTitle(getState(), a.weapon)}`, 24, INK.dim, { origin: [0, 0.5] }));
       } else {
-        items.push(txt(this, -188, 22, t(trip.success ? 'ret.row.safe' : 'ret.row.hurt'), 28, trip.success ? INK.green : '#ffc59a', { weight: 600, origin: [0, 0.5] }));
+        const g = gains({ adventurer: a, trip });
+        items.push(txt(this, -188, g ? 8 : 22, t(trip.success ? 'ret.row.safe' : 'ret.row.hurt'), 28, trip.success ? INK.green : '#ffc59a', { weight: 600, origin: [0, 0.5] }));
+        if (g) {
+          const added = [
+            g.levelUp ? t('ret.level.up', { from: g.from, to: g.level }) : t('ret.level', { n: g.level }),
+            g.xp ? t('ret.xp', { n: g.xp }) : '',
+            g.bond ? t('ret.bond', { n: g.bond }) : '',
+          ].filter(Boolean).join(' · ');
+          items.push(fitText(txt(this, -188, 46, added, 22, g.levelUp ? INK.gold : INK.dim, { weight: g.levelUp ? 700 : 400, origin: [0, 0.5] }), 500));
+        }
         trip.loot.forEach((id, k) => {
           const x = 292 - (trip.loot.length - 1 - k) * 72;
           items.push(

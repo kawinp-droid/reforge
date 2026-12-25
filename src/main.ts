@@ -1,5 +1,7 @@
 import { ShopGrowScene } from './scenes/ShopGrowScene';
 import { PathOpenScene } from './scenes/PathOpenScene';
+import { StagePassScene } from './scenes/StagePassScene';
+import { FinishScene } from './scenes/FinishScene';
 import '@fontsource/kanit/thai-400.css';
 import '@fontsource/kanit/thai-600.css';
 import '@fontsource/kanit/thai-700.css';
@@ -40,7 +42,7 @@ const game = new Phaser.Game({
   // sound is ours (src/audio.ts)
   audio: { noAudio: true },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [BootScene, TitleScene, IntroScene, ShopScene, ForgeScene, MinigameScene, ForgeResultScene, StockScene, TownScene, ReturnScene, ClockScene, AlchemyScene, AlchemyResultScene, NotebookScene, AccountScene, HuntPickScene, HuntScene, ShopGrowScene, PathOpenScene, StoryScene],
+  scene: [BootScene, TitleScene, IntroScene, ShopScene, ForgeScene, MinigameScene, ForgeResultScene, StockScene, TownScene, ReturnScene, ClockScene, AlchemyScene, AlchemyResultScene, NotebookScene, AccountScene, HuntPickScene, HuntScene, ShopGrowScene, PathOpenScene, StagePassScene, FinishScene, StoryScene],
 });
 
 keepFiles();

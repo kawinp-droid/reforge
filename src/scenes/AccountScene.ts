@@ -8,7 +8,7 @@ import { INK, button, onShutdown, panel, popup, toast, txt } from '../view/ui';
 /** Screens the save picker and notices may break in on. */
 const CALM = ['Title', 'Shop', 'Forge', 'Stock', 'Town', 'Notebook'];
 /** Screens a save from the cloud must not replace the game under. */
-const BUSY = ['Intro', 'Story', 'Minigame', 'ForgeResult', 'Return', 'Alchemy', 'AlchemyResult', 'Hunt', 'ShopGrow', 'PathOpen'];
+const BUSY = ['Intro', 'Story', 'Minigame', 'ForgeResult', 'Return', 'Alchemy', 'AlchemyResult', 'Hunt', 'ShopGrow', 'PathOpen', 'StagePass', 'Finish'];
 /** What stays when a replaced save closes the screens. */
 const STAY = ['Boot', 'Title', 'Account', 'Clock'];
 

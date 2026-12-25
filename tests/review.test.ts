@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { xpToNext } from '../src/core/blessing';
 import { forge, newGame, sell, setTutorial, tick } from '../src/core/game';
 import type { GameState, Recipe } from '../src/core/types';
 import { takeData } from '../src/view/sceneData';
@@ -44,7 +45,8 @@ function cleared(before: GameState): GameState {
 
 describe('the blessing shown while the door is shut', () => {
   it('is the level from before the clear', () => {
-    const s = cleared({ ...base, blessing: { level: 1, xp: 0 } });
+    // far enough below that forging the weapon alone does not reach the level
+    const s = cleared({ ...base, blessing: { level: 1, xp: xpToNext(1) - 75 } });
     expect(s.blessing.level).toBe(2);
     expect(shownBlessing(s, null)).toBe(1);
     expect(shownBlessing({ ...s, returned: [] }, null)).toBe(2);
@@ -54,7 +56,7 @@ describe('the blessing shown while the door is shut', () => {
     expect(shownBlessing(s, null)).toBe(s.blessing.level);
   });
   it('at the cap, is the level last told', () => {
-    const s = cleared({ ...base, blessing: { level: 4, xp: 540 } });
+    const s = cleared({ ...base, blessing: { level: 4, xp: xpToNext(4) - 1 } });
     expect(s.blessing.level).toBe(5);
     expect(shownBlessing(s, 4)).toBe(4);
     expect(shownBlessing(s, 5)).toBe(5);

@@ -5,7 +5,8 @@ import { HELPERS, TUTORIAL } from './config';
 import { BASE_MATERIALS, slotOf } from './data';
 import { forge, offerFor, sell, shelfSize } from './game';
 import { fits } from './orders';
-import { guildFits } from './paths';
+import { guildFits } from './stages';
+import { parseRecipeKey } from './recipes';
 import { rngFrom } from './rng';
 import type { GameState, HelperId, Helpers, Quality, Recipe, Weapon } from './types';
 
@@ -72,7 +73,7 @@ export function catPick(s: GameState): { weapon: Weapon; price: number } | null 
     const offer = offerFor(s, weapon.id);
     if (!offer) continue;
     const chance = offer.chance ?? 1;
-    if (chance < HELPERS.cat.minChance - 1e-9) continue;
+    if (chance < HELPERS.cat.minChance - 1e-9 || (offer.lossRisk ?? 0) > HELPERS.cat.maxRisk + 1e-9) continue;
     if (!best || chance > best.chance || (chance === best.chance && offer.price > best.price)) best = { weapon, price: offer.price, chance };
   }
   return best && { weapon: best.weapon, price: Math.round(best.price * catShare(level)) };
@@ -107,7 +108,7 @@ export function forgedRecipes(s: GameState): Recipe[] {
   const rank: Quality[] = ['rough', 'normal', 'good', 'superb', 'masterpiece'];
   return Object.entries(s.bestQuality)
     .sort((a, b) => rank.indexOf(b[1]) - rank.indexOf(a[1]))
-    .map(([key]) => { const [type, metal, core, grip] = key.split(':'); return { type, metal, core, grip } as Recipe; })
+    .flatMap(([key]) => parseRecipeKey(key) ?? [])
     .filter(r => knows(s, r));
 }
 

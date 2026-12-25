@@ -589,7 +589,7 @@ export function toast(scene: Phaser.Scene, message: string): void {
   const box = scene.add.container(scene.scale.width / 2, y, [bg, text]).setDepth(DEPTH.toast).setAlpha(0);
   if (!calm()) box.setScale(0.7);
   scene.tweens.add({ targets: box, alpha: 1, y: y - 30, scale: 1, duration: 200, ease: 'Back.easeOut' });
-  scene.tweens.add({ targets: box, alpha: 0, y: y - 70, delay: 1800, duration: 300, onComplete: () => box.destroy() });
+  scene.tweens.add({ targets: box, alpha: 0, y: y - 70, delay: Math.max(1800, message.length * 45), duration: 300, onComplete: () => box.destroy() });
 }
 
 /**

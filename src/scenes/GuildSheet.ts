@@ -1,6 +1,7 @@
 /** Handing the guild the weapon it asks for: pick one from the shelf, or see what to forge. Opened from the town. */
 import Phaser from 'phaser';
-import { giveToGuild, guildFits, guildRecipe, meets, pathStatus } from '../core/paths';
+import { STAGE } from '../core/config';
+import { giveToGuild, guildFits, guildRecipe, meets, stageStatus } from '../core/stages';
 import { t } from '../i18n';
 import { act, getState, onChange } from '../store';
 import { art, fit, weaponPic } from '../view/art';
@@ -36,34 +37,38 @@ export function openGuildSheet(scene: Phaser.Scene, onForge: () => void): { dest
   const draw = () => {
     clear();
     const s = getState();
-    const q = pathStatus(s);
-    if (!q || q.weapon.done) return;
+    const q = stageStatus(s);
+    if (!q?.weapon || q.weapon.done) return;
     const ask = q.weapon;
     const fits = guildFits(s);
     const pages = Math.max(1, Math.ceil(fits.length / PAGE));
     page = Math.min(page, pages - 1);
     const shown = fits.slice(page * PAGE, (page + 1) * PAGE);
     const rows = Math.ceil(shown.length / 3);
-    const tall = fits.length ? 540 + rows * 186 + (pages > 1 ? 80 : 0) : 900;
+    const tall = fits.length ? 586 + rows * 186 + (pages > 1 ? 80 : 0) : 946;
     const top = (height - tall) / 2 + 24;
 
     keep(panel(scene, x, top + tall / 2, 696, tall, 'wood'));
     keep(plate(scene, x, top + 8, 440, 84, 'gold'));
     keep(txt(scene, x, top + 7, t('guild.title'), 40, INK.gold, { weight: 700, stroke: true }));
-    // what the guild asks
-    keep(plate(scene, x, top + 136, 640, 150, 'parch'));
-    keep(weaponPic(scene, x - 232, top + 136, 128, { type: ask.type, metal: 'iron', core: '', grip: '' }, ask.quality));
-    keep(txt(scene, x - 140, top + 108, t('guild.wants', { type: t(`type.${ask.type}`), dungeon: t(`dungeon.${q.id}`) }), 30, INK.dark, { weight: 700, origin: [0, 0.5] }));
-    keep(fitText(txt(scene, x - 140, top + 158, t('guild.ask', { quality: t(`quality.${ask.quality}`), n: ask.power }), 28, INK.dark, { weight: 600, origin: [0, 0.5] }), 450));
+    // what the guild asks, and where it goes: the way in stage 1 is through the place being played
+    const place = q.n === 1 ? q.dungeon : q.next ?? q.dungeon;
+    const line = (y: number, str: string, size: number, weight: 600 | 700) =>
+      keep(fitText(txt(scene, x - 140, top + y, str, size, INK.dark, { weight, origin: [0, 0.5] }), 450));
+    keep(plate(scene, x, top + 159, 640, 196, 'parch'));
+    keep(weaponPic(scene, x - 232, top + 159, 128, { type: ask.type, metal: 'iron', core: '', grip: '' }, ask.quality));
+    line(112, t('guild.wants', { type: t(`type.${ask.type}`), dungeon: t(`dungeon.${place}`) }), 30, 700);
+    line(159, t('guild.ask', { quality: t(`quality.${ask.quality}`), n: ask.power }), 28, 600);
+    line(206, t('guild.lower', { n: Math.ceil(ask.power * STAGE.lowerQuality) }), 24, 600);
 
     const closeY = top + tall - 62;
     if (fits.length) {
       if (picked === null || !fits.some(w => w.id === picked)) picked = shown[0].id;
-      keep(txt(scene, x, top + 236, t('guild.pick'), 27, INK.dim));
+      keep(txt(scene, x, top + 282, t('guild.pick'), 27, INK.dim));
       shown.forEach((w, i) => {
         const on = w.id === picked;
         const cx = x + ((i % 3) - 1) * 210;
-        const cy = top + 352 + Math.floor(i / 3) * 186;
+        const cy = top + 398 + Math.floor(i / 3) * 186;
         const frame = scene.add.graphics();
         if (on) frame.lineStyle(7, C.goldLight).strokeRoundedRect(-101, -91, 202, 182, 20);
         const cell = keep(scene.add.container(cx, cy, [
@@ -79,7 +84,7 @@ export function openGuildSheet(scene: Phaser.Scene, onForge: () => void): { dest
           draw();
         });
       });
-      const under = top + 260 + rows * 186;
+      const under = top + 306 + rows * 186;
       if (pages > 1) keep(button(scene, x, under + 36, 300, t('guild.more', { n: page + 1, max: pages }), () => {
         page = (page + 1) % pages;
         picked = null;
@@ -89,7 +94,7 @@ export function openGuildSheet(scene: Phaser.Scene, onForge: () => void): { dest
       keep(txt(scene, x, at + 22, t('guild.warn'), 24, INK.dim));
       keep(button(scene, x, at + 96, 560, t('guild.confirm'), () => {
         const id = picked!;
-        if (act(a => giveToGuild(a, id)).guild === null) return;
+        if (act(a => giveToGuild(a, id)).stage.given === false) return;
         sfx('success');
         sfx('clang');
         destroy();
@@ -98,20 +103,20 @@ export function openGuildSheet(scene: Phaser.Scene, onForge: () => void): { dest
     } else {
       const hint = guildRecipe(s, ask);
       const cased = s.showcase.some(w => meets(ask, w));
-      keep(txt(scene, x, top + 254, t('guild.none'), 32, INK.cream, { weight: 700, stroke: true }));
-      keep(txt(scene, x, top + 312, t(hint.enough ? 'guild.recipe' : 'guild.recipe.weak'), 28, INK.gold, { weight: 700 }));
+      keep(txt(scene, x, top + 300, t('guild.none'), 32, INK.cream, { weight: 700, stroke: true }));
+      keep(txt(scene, x, top + 358, t(hint.enough ? 'guild.recipe' : 'guild.recipe.weak'), 28, INK.gold, { weight: 700 }));
       const ids = [hint.recipe.metal, hint.recipe.core, hint.recipe.grip];
       ids.forEach((id, i) => {
         const cx = x + (i - 1) * 210;
         const have = (s.materials[id] ?? 0) > 0;
-        keep(plate(scene, cx, top + 430, 190, 180, 'slot'));
-        keep(fit(scene.add.image(cx, top + 402, art(`mat-${id}`)), 96));
-        keep(fitText(txt(scene, cx, top + 468, t(`mat.${id}`), 26, INK.cream, { weight: 700 }), 176));
-        keep(txt(scene, cx, top + 500, t(have ? 'guild.have' : 'guild.lack'), 22, have ? INK.green : INK.dim, { weight: 600 }));
+        keep(plate(scene, cx, top + 476, 190, 180, 'slot'));
+        keep(fit(scene.add.image(cx, top + 448, art(`mat-${id}`)), 96));
+        keep(fitText(txt(scene, cx, top + 514, t(`mat.${id}`), 26, INK.cream, { weight: 700 }), 176));
+        keep(txt(scene, cx, top + 546, t(have ? 'guild.have' : 'guild.lack'), 22, have ? INK.green : INK.dim, { weight: 600 }));
       });
-      keep(fitText(txt(scene, x, top + 562, t('guild.make', { type: t(`type.${ask.type}`), quality: t(`quality.${ask.quality}`), n: Math.round(hint.power) }), 26, INK.cream, { weight: 600 }), 640));
-      if (cased) keep(fitText(txt(scene, x, top + 606, t('guild.case'), 26, INK.green, { weight: 700 }), 640));
-      keep(button(scene, x, top + 690, 520, t('guild.forge'), () => {
+      keep(fitText(txt(scene, x, top + 608, t('guild.make', { type: t(`type.${ask.type}`), quality: t(`quality.${ask.quality}`), n: Math.round(hint.power) }), 26, INK.cream, { weight: 600 }), 640));
+      if (cased) keep(fitText(txt(scene, x, top + 652, t('guild.case'), 26, INK.green, { weight: 700 }), 640));
+      keep(button(scene, x, top + 736, 520, t('guild.forge'), () => {
         destroy();
         onForge();
       }, { h: 108, size: 40, shine: true }));

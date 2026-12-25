@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SHOP } from '../src/core/config';
 import {
   buyMaterial, canQuick, collectReturn, declineVisitor, forge, lootOffer, nameMasterpiece, newGame, offerFor, rescueReady,
   sell, setTutorial, shelfSize, takeRescue, tick, upgrade, upgradeCost,
@@ -21,14 +22,14 @@ const trip = (patch: Partial<Trip> = {}): Trip => ({
   dungeon: 'meadow', startedAt: T, endsAt: T + 60_000, success: true, lost: false, loot: ['iron', 'slime', 'oak'], breaks: false, firstTrip: true, ...patch,
 });
 const returnedWith = (hearts: number, coins: number, patch: Partial<Trip> = {}): GameState =>
-  ({ ...done, coins, returned: [{ adventurer: { ...done.town[0], hearts }, trip: trip(patch) }] });
+  ({ ...done, coins, returned: [{ adventurer: { ...done.town[0], bond: [0, 3, 8, 15, 25, 40][hearts] }, trip: trip(patch) }] });
 
 describe('new game', () => {
   it('starts with the tutorial customer', () => {
     expect(g.coins).toBe(100);
     expect(g.materials).toEqual({ iron: 3, bone: 3, leather: 3 });
-    expect(g.town).toHaveLength(6);
-    expect(new Set(g.town.map(a => a.look)).size).toBe(6);
+    expect(g.town).toHaveLength(SHOP.townSize);
+    expect(new Set(g.town.map(a => a.look)).size).toBe(12);
     for (const a of g.town) expect(a.level >= 1 && a.level <= 3).toBe(true);
     expect(g.visitor).toEqual({ kind: 'adventurer', adventurerId: g.town[0].id, dungeon: 'meadow', order: null });
     expect(g.tutorial).toBe(0);
@@ -131,9 +132,9 @@ describe('shop', () => {
   });
 
   it('upgrades up to a limit', () => {
-    expect([1, 2, 3].map(l => upgradeCost('furnace', l))).toEqual([80, 160, 320]);
-    expect(upgradeCost('shelf', 1)).toBe(60);
-    const s = upgrade(g, 'shelf');
+    expect([1, 2, 3].map(l => upgradeCost('furnace', l))).toEqual([400, 740, 1369]);
+    expect(upgradeCost('shelf', 1)).toBe(200);
+    const s = upgrade({ ...g, coins: 240 }, 'shelf');
     expect(s).toMatchObject({ coins: 40, upgrades: { shelf: 2 } });
     expect(shelfSize(s)).toBe(8);
     expect(upgrade(s, 'shelf')).toBe(s);
@@ -216,7 +217,7 @@ describe('tick', () => {
   it('settles a trip, records the clear and blesses the first one', () => {
     const s = tick(withFirst({ weapon: weapon(), lastDungeon: 'meadow', trip: trip() }), T + 60_000, 0);
     expect(s.cleared).toEqual({ meadow: 1 });
-    expect(s.blessing).toEqual({ level: 2, xp: 20 });
+    expect(s.blessing).toEqual({ level: 1, xp: 80 });
     expect(s.returned).toHaveLength(1);
     expect(s.town[0]).toMatchObject({ trip: null, wins: 1 });
     expect(tick(withFirst({ weapon: weapon(), trip: trip() }, { ...open, cleared: { meadow: 1 } }), T + 60_000, 0).blessing.xp).toBe(0);
@@ -230,15 +231,15 @@ describe('tick', () => {
     expect(tick(worn, T + 6000, 0).town[0].trip).toBeNull();
   });
 
-  it('replays 8 hours away, at most 3 uncollected returns each, then leaves from now', () => {
+  it('replays 8 hours away, one uncollected return each, then leaves from now', () => {
     let s: GameState = { ...open, town: open.town.map(a => ({ ...a, weapon: weapon(1e6), lastDungeon: 'meadow', trip: trip({ firstTrip: false }) })) };
     const started = performance.now();
     s = tick(s, T + 8 * H, 0);
     expect(performance.now() - started).toBeLessThan(50);
-    expect(s.returned).toHaveLength(18);
+    expect(s.returned).toHaveLength(SHOP.townSize);
     for (const a of s.town) {
       expect(a.trip).toBeNull();
-      expect(s.returned.filter(r => r.adventurer.id === a.id)).toHaveLength(3);
+      expect(s.returned.filter(r => r.adventurer.id === a.id)).toHaveLength(1);
     }
     for (const r of s.returned) expect(r.trip.lost).toBe(false);
     expect(s.returned[s.returned.length - 1].trip.endsAt).toBeLessThan(T + H);
@@ -252,11 +253,11 @@ describe('tick', () => {
   it('replaces a lost adventurer at once', () => {
     const before = withFirst({ weapon: weapon(), lastDungeon: 'meadow', trip: trip({ success: false, lost: true, loot: [] }) });
     const s = tick(before, T + 60_000, 0);
-    expect(s.town).toHaveLength(6);
+    expect(s.town).toHaveLength(SHOP.townSize);
     expect(s.town.map(a => a.id)).not.toContain(before.town[0].id);
     expect(s.returned[0].adventurer.id).toBe(before.town[0].id);
     expect(s.nextId).toBe(before.nextId + 1);
-    expect(new Set(s.town.map(a => a.look)).size).toBe(6);
+    expect(new Set(s.town.map(a => a.look)).size).toBe(12);
   });
 
   it('survives the clock going back', () => {

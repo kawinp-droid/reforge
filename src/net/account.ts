@@ -4,7 +4,7 @@
  */
 import { markSynced, resolveSync } from '../core/cloudSync';
 import { newGame } from '../core/game';
-import { parseSave } from '../core/save';
+import { OLD_KEY, parseSave } from '../core/save';
 import type { GameState } from '../core/types';
 import { getState, onChange, refresh, replaceState, startOver } from '../store';
 import { GOOGLE_LOGIN } from './config';
@@ -190,17 +190,25 @@ export function createAccount(deps: Deps) {
       sb.from(TABLE).select('data, updated_at').eq('id', uid).maybeSingle());
     if (got.error) return 'none';
     const row = got.data;
-    const cloud = row ? parseSave(row.data) : null;
-    if (cloud === 'newer') return 'update';
-    if (row && !cloud) {
+    const found = row ? parseSave(row.data) : null;
+    if (found === 'newer') return 'update';
+    // from before everybody started over: counts as no save, and the new game takes its place
+    const old = found === 'old';
+    const cloud = found === 'old' ? null : found;
+    if (row && !cloud && !old) {
       // unreadable is not empty: leave it where it is
       emit('cloud-bad');
       return 'none';
     }
 
-    const local = deps.getState();
     const { owner, sent, over } = meta();
     const foreign = !!owner && owner !== uid;
+    // first met here, on a device that had no old save of its own: this player gets the news and the gift too
+    if (old && read(OLD_KEY) === null) {
+      write(OLD_KEY, JSON.stringify(row!.data));
+      if (!foreign) deps.replaceState({ ...deps.getState(), restarted: true });
+    }
+    const local = deps.getState();
     let action: ReturnType<typeof resolveSync>;
     let at = local.syncedAt;
     if (foreign) {
@@ -215,7 +223,7 @@ export function createAccount(deps: Deps) {
 
     if (action === 'ask') {
       const empty = !cloud;
-      return ask({ ask: cloud ?? { ...newGame(deps.now(), deps.seed()), settings: local.settings }, empty, foreign, uid });
+      return ask({ ask: cloud ?? { ...newGame(deps.now(), deps.seed()), settings: local.settings, restarted: old }, empty, foreign, uid });
     }
     pending = null;
     if (action === 'push') return push(sb, uid, row);

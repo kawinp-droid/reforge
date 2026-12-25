@@ -9,6 +9,7 @@ import { Fx } from '../../view/fx/Fx';
 import { DULL, paletteOf } from '../../view/fx/palette';
 import { type Look, Person, type PersonPose, looseWeapon, poseOf, standBehind, weaponLong } from '../../view/fx/Person';
 import { EASE, Timeline } from '../../view/fx/Timeline';
+import { stroll } from '../../view/fx/walk';
 import { sfx } from '../../view/sound';
 import { INK, plate, txt } from '../../view/ui';
 import { counter } from './counter';
@@ -182,35 +183,37 @@ export class ShopStage {
     who.fill(0x1c1626);
     this.play.span(0, 420, k => this.light.setAlpha(0.95 * (1 - k)), EASE.out);
     this.play.at(70, () => who.fill(null));
-    this.walk(who, { x: DOOR_X, size: to.size * 0.56 }, to, 40, 3, 175);
-    this.play.at(40 + 3 * 175, () => {
-      who.kick(0.075, 5);
-      this.play.span(0, 90, k => (who.x = to.x + 16 * k), EASE.out);
-      this.play.span(90, 170, k => (who.x = to.x + 16 * (1 - k)), EASE.soft);
+    // turned the way they walk, and round to the front on arriving
+    who.flip = this.facesLeft(who) ? -1 : 1;
+    stroll(this.play, who, {
+      from: { x: DOOR_X, size: to.size * 0.56 }, to, delay: 40, steps: [[160, 0.42], [170, 0.37], [195, 0.21]],
+      onStep: i => i < 2 && this.dust(who),
+    });
+    this.play.at(40 + 525, () => {
+      who.flip = 1;
+      who.kick(0.075, 3);
+      this.play.span(0, 90, k => (who.x = to.x + 9 * k), EASE.out);
+      this.play.span(90, 170, k => (who.x = to.x + 9 * (1 - k)), EASE.soft);
       this.fx.puffs(to.x, this.line + 4, 4, 0xd8c8b4, { width: 90, up: 50, out: 260, size: 0.55, life: 420, alpha: 0.6 });
       this.fx.shake(3);
     });
-    this.play.at(40 + 3 * 175 + 60, ready);
+    this.play.at(40 + 525 + 60, () => {
+      who.gesture('nod');
+      ready();
+    });
   }
 
-  /** Step by step: each foot takes the weight, then the body rises over it. */
-  private walk(who: Person, from: { x: number; size: number }, to: { x: number; size: number }, delay: number, steps: number, ms: number): void {
-    const y = who.y;
-    this.play.span(delay, steps * ms, k => {
-      const at = Math.min(steps - 0.0001, k * steps);
-      const [i, part] = [Math.floor(at), at % 1];
-      const gone = k === 1 ? 1 : (i + EASE.soft(part)) / steps;
-      who.x = from.x + (to.x - from.x) * gone;
-      who.size = from.size + (to.size - from.size) * gone;
-      who.y = y - (k === 1 ? 0 : Math.sin(part * Math.PI) * 26 * who.size);
-      who.lean = k === 1 ? 0 : (i % 2 ? -1 : 1) * Math.sin(part * Math.PI) * 4;
-    });
-    for (let i = 1; i < steps; i++) {
-      this.play.show(delay + i * ms, () => {
-        who.kick(0.045);
-        this.fx.puffs(who.x, this.line + 2, 2, 0xc9b9a6, { width: 34, up: 40, out: 120, size: 0.36, life: 320, alpha: 0.5 });
-      });
-    }
+  private dust(who: Person): void {
+    this.fx.puffs(who.x, this.line + 2, 2, 0xc9b9a6, { width: 34, up: 40, out: 120, size: 0.36, life: 320, alpha: 0.5 });
+  }
+
+  /** Another pose where they stand, placed as that picture needs. */
+  strike(pose: PersonPose, top: number): void {
+    const who = this.person;
+    if (!who) return;
+    const to = this.place(who.look, pose, top, who.size);
+    who.set(pose);
+    Object.assign(who, to, { lean: 0 });
   }
 
   // ---- a sale ----
@@ -219,6 +222,7 @@ export class ShopStage {
     const who = this.person;
     if (!who) return done();
     this.settle(who);
+    who.still = true;
     this.busy = true;
     const { weapon, chance } = sold;
     const villager = 'villager' in who.look;
@@ -267,6 +271,8 @@ export class ShopStage {
       this.fx.impact(hand.x, hand.y, { power: bad ? 0.34 : good ? 1 : 0.62, palette: bad ? DULL : p, ink: good ? this.ink : undefined });
       if (bad) this.fx.puffs(who.x, this.line + 4, 5, 0xb9aa9a, { width: 110, up: 40, out: 240, size: 0.6, life: 480, alpha: 0.7 });
     });
+    // a hop of joy, or a proud showing of it; shoulders down when it is not what they hoped
+    this.play.show(FLY + 120, () => void who.gesture(bad ? 'slump' : villager || sold.gift ? 'hop' : 'proud'));
     if (bad) {
       // too much for them, or too little for where they go: it drags the arm down, they right it, not quite sure
       this.play.span(FLY + 40, 420, k => {
@@ -307,7 +313,7 @@ export class ShopStage {
     if (!who) return done();
     this.settle(who);
     this.busy = true;
-    who.kick(-0.09);
+    who.gesture('nod');
     this.leave(who, 260, false);
     this.play.at(260 + 520, () => this.finish(done));
   }
@@ -338,6 +344,7 @@ export class ShopStage {
   /** Whoever is in the middle of something stands where that would have ended. */
   private settle(who: Person): void {
     this.play.skip();
+    who.rest();
     who.lean = 0;
   }
 
@@ -352,6 +359,8 @@ export class ShopStage {
     this.play.at(at, () => {
       this.unhalo();
       from = { x: who.x, size: who.size };
+      who.still = true;
+      if (brisk) who.rest();
       who.flip = (left ?? this.facesLeft(who)) ? 1 : -1;
       who.kick(0.09, brisk ? 8 : 2);
     });
@@ -367,9 +376,20 @@ export class ShopStage {
         who.x = from.x + (DOOR_X - 40 - from.x) * k;
         who.size = from.size * (1 - 0.5 * k);
         who.lean = 7 - 20 * k;
+        // two quick bounds, the weapon swinging
+        who.lift = this.fx.calm ? 0 : Math.abs(Math.sin(k * Math.PI * 2)) * 44 * who.size;
+        who.swing = Math.sin(k * Math.PI * 4);
       }, EASE.fall);
     } else {
-      this.play.at(at + 60, () => this.walk(who, from, { x: DOOR_X - 20, size: from.size * 0.52 }, 0, 3, 145));
+      this.play.at(at + 60, () => {
+        // whoever is downhearted drags their feet
+        const tired = who.pose === 'sad';
+        stroll(this.play, who, {
+          from, to: { x: DOOR_X - 20, size: from.size * 0.52 }, steps: [[140, 0.25], [140, 0.35], [155, 0.4]],
+          hop: tired ? 14 : 30, tilt: tired ? 2.5 : 4.5, onStep: () => this.dust(who),
+        });
+        this.play.span(300, 135, k => who.box.setAlpha(1 - 0.6 * k));
+      });
     }
     this.play.span(at + (brisk ? 250 : 380), 120, k => this.light.setAlpha(0.8 * Math.sin(Math.min(1, k) * Math.PI)));
   }
@@ -419,6 +439,7 @@ export class ShopStage {
     const who = this.person;
     if (!who) return done();
     this.settle(who);
+    who.still = true;
     this.busy = true;
     let y = who.y;
     const away = this.facesLeft(who);
@@ -444,6 +465,7 @@ export class ShopStage {
         who.y = y + 26;
       }
       who.kick(0.07);
+      who.gesture('slump');
       who.left = 0x9d94ab;
       who.right = 0xb0a5b4;
       who.breath = 1.6;

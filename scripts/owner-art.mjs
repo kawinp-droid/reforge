@@ -6,13 +6,14 @@
 //   node scripts/owner-art.mjs round2  the second delivery: bows, hammer and spell frames, sad faces, effects
 //   node scripts/owner-art.mjs fists   only the fists: cut them again out of the finished pictures, correct poses.ts
 //   node scripts/owner-art.mjs hunt [meadow,mine,fire,swamp,ruins]  the smith, monsters and grounds of the hunt
+//   node scripts/owner-art.mjs newcomers  the tenth delivery: adventurers 9-12, six poses a sheet (art-request/round-10/done)
 //   node scripts/owner-art.mjs shop    the fourth delivery: bigger shops, special customers, pedlar, showcase, supplies
 //   node scripts/owner-art.mjs sheet   screenshots/owner-poses.jpg: every picture, its anchors, a weapon in each fist
 //
 // Every point below was read off the source sheet scaled to 1568 px wide ("view" units), top left = 0,0.
 // The files win over scripts/cut-art.mjs and scripts/poses.mjs for the names they share.
 
-import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -117,8 +118,8 @@ const CUTIN_EYES = [803 / 2, 205]; // on the source scaled to 800 px wide
 // ---------- cutting ----------
 
 /** The whole sheet keyed: RGBA at source size, and the label of each connected figure. */
-async function keySheet(name, magenta = false) {
-  const { data, info } = await sharp(resolve(SRC, `${name}.jpeg`)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+async function keySheet(name, magenta = false, from = SRC) {
+  const { data, info } = await sharp(resolve(from, `${name}.jpeg`)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
   const chroma = magenta
     ? (i) => Math.min(data[i], data[i + 2]) - data[i + 1]
@@ -295,6 +296,19 @@ async function fists() {
   writeFileSync(POSES_TS, ts);
 }
 
+/** thumb() shows a square, 0.62 of the width, from the middle of the top: pad the sides until the
+ * square reaches the chin (horns and ears push a face down) and the face is near enough its middle. */
+function hurtCanvas(fig, p, s) {
+  const w = Math.round(fig.bw * s);
+  const off = (p.face[0] * fig.k - fig.x0) * s - w / 2;
+  const chin = (p.chin * fig.k - fig.y0) * s + 720 - Math.round(fig.bh * s);
+  const cw = Math.max(w, Math.round((chin + 8 - 0.02 * 720) / 0.62));
+  const shift = Math.max(0, Math.round(2 * (Math.abs(off) - 0.06 * cw)));
+  const total = Math.max(cw, w + shift);
+  const spare = total - w;
+  return { w: total, left: Math.min(spare, Math.max(0, Math.round(spare / 2 - off))) };
+}
+
 async function adventurers() {
   const out = [];
   for (const [i, poses] of ADV.entries()) {
@@ -310,18 +324,7 @@ async function adventurers() {
       const p = poses[pose];
       const key = `adv-${n}-${pose}`;
       let canvas;
-      if (pose === 'hurt') {
-        // thumb() shows a square, 0.62 of the width, from the middle of the top: pad the sides until the
-        // square reaches the chin (horns and ears push a face down) and the face is near enough its middle
-        const w = Math.round(fig.bw * s);
-        const off = (p.face[0] * fig.k - fig.x0) * s - w / 2;
-        const chin = (p.chin * fig.k - fig.y0) * s + 720 - Math.round(fig.bh * s);
-        const cw = Math.max(w, Math.round((chin + 8 - 0.02 * 720) / 0.62));
-        const shift = Math.max(0, Math.round(2 * (Math.abs(off) - 0.06 * cw)));
-        const total = Math.max(cw, w + shift);
-        const spare = total - w;
-        canvas = { w: total, left: Math.min(spare, Math.max(0, Math.round(spare / 2 - off))) };
-      }
+      if (pose === 'hurt') canvas = hurtCanvas(fig, p, s);
       const at = await place(fig, s, key, canvas);
       set[pose] = entry(key, at, p, s, fig.k);
       if (pose === 'ask') set.ask.cutY = p.cut ? at.y(p.cut) : 1;
@@ -471,7 +474,10 @@ async function sheet() {
     const from = body.indexOf('= ') + 2;
     return new Function(`return ${body.slice(from, body.search(/\r?\n[\]}];/) + 3).replace(/;\s*$/, '')}`)();
   };
-  const adv = table('ADVENTURERS');
+  const more = text.includes(START10) ? text.slice(text.indexOf(START10), text.indexOf(END10)) : '';
+  const pushed = (name) => (more ? new Function(`return [${more.split(`${name}.push(`)[1].split(/\n\);/)[0]}]`)() : []);
+  const newer = pushed('ADVENTURERS').map((a, i) => ({ ...a, sad: pushed('SAD')[i], ok: { key: `adv-${i + 9}-ok` } }));
+  const adv = [...table('ADVENTURERS'), ...newer];
   const villagers = table('VILLAGERS');
   const alchemy = table('ALCHEMY');
   const goddess = table('GODDESS');
@@ -482,7 +488,8 @@ async function sheet() {
   const ROW = 780;
   const COLS = 4;
   const rows = [];
-  for (const [i, a] of adv.entries()) rows.push([a.win, a.ask, a.ready, a.hurt].map((p) => ({ ...p, weapon: p.fist ? WEAPONS[i] : null })));
+  for (const [i, a] of adv.entries()) rows.push([a.win, a.ask, a.ready, a.hurt].map((p) => ({ ...p, weapon: p.fist ? WEAPONS[i % 8] : null })));
+  for (let i = 0; i < newer.length; i += 2) rows.push(newer.slice(i, i + 2).flatMap((a) => [a.ok, a.sad]));
   rows.push([hero.idle, hero.strike, hero.windup, hero.quench]);
   rows.push(Object.values(alchemy));
   rows.push(Object.values(goddess));
@@ -820,6 +827,11 @@ async function huntSheet(name, fire, from = HUNT_DONE) {
     }
   }
   if (name === 'hunt-swamp-mobs') moonlit(data, w, h);
+  return labelled(data, w, h);
+}
+
+/** The connected figures of a keyed sheet. */
+function labelled(data, w, h) {
   const label = new Int32Array(w * h);
   const comps = [];
   const stack = new Int32Array(w * h);
@@ -879,6 +891,202 @@ async function huntFist(key, x, y, r) {
   await save(cut, undefined, `${key}-fist`, 88);
 }
 
+// ---------- the turned views: eleventh delivery ----------
+// art-request/round-11/done/turn-*.jpeg, 4 columns x 2 rows. The smith: a sheet to a view (stand, lunge, 6 running).
+// Monsters: a sheet to a kind, the columns front, slant front, slant back, back; walking above, striking below.
+// art-request/round-12/done holds the second tries: a whole sheet of the same name takes the first one's place,
+// and TURN_PATCH puts single pictures over cells that came out wrong.
+
+const TURN_DONE = resolve(ROOT, 'art-request/round-11/done');
+const TURN_REDONE = resolve(ROOT, 'art-request/round-12/done');
+const TURN_VIEWS = ['front', 'sfront', 'sback', 'back']; // the columns of a monster sheet, too
+/** Which frames of the sheet (0-7) make the run, in step order. */
+const TURN_RUN = {
+  front: [2, 3, 4, 6, 6, 6], // frame 6 raises the empty hand's arm, frame 8 steps with frame 3's leg
+  sfront: [2, 3, 4, 5, 6, 7],
+  sback: [2, 3, 4, 5, 6, 7],
+  back: [2, 4, 5, 3, 6, 7], // drawn with the feet out of turn
+};
+/** Columns that look left on their sheet: the game wants them looking right. */
+const TURN_MIRROR = { 'meadow-a': [1], 'mine-a': [1], 'mine-b': [1], 'fire-b': [1], 'ruins-a': [1, 2], 'ruins-b': [1] };
+/** Cells drawn again: [picture, its columns, its rows, the figure in it]. */
+const TURN_PATCH = {
+  'fire-b': { 'sback-2': ['attack-fire-b', 1, 1, 0] },
+  'swamp-a': { 'sback-2': ['attack-swamp-a', 1, 1, 0] },
+  'ruins-a': { 'sback-2': ['attack-ruins-a', 1, 1, 0] },
+  'ruins-boss': { 'back-1': ['turn-ruins-boss-back', 2, 2, 1], 'back-2': ['turn-ruins-boss-back', 2, 2, 3] },
+};
+
+/** A sheet on flat green or magenta, keyed, with no rim of the ground left on the figures. */
+async function turnSheet(name, { fire = false, moon = false } = {}) {
+  const { data, info } = await sharp([TURN_REDONE, TURN_DONE].map((dir) => resolve(dir, `${name}.jpeg`)).find(existsSync)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const ground = [data[0], data[1], data[2]];
+  const pink = ground[0] > 128;
+  const [none, span] = fire ? [58, 62] : [170, 130];
+  for (let i = 0; i < data.length; i += 4) {
+    if (pink) {
+      if (Math.hypot(data[i] - ground[0], data[i + 1] - ground[1], data[i + 2] - ground[2]) < 70) data[i + 3] = 0;
+      continue;
+    }
+    const most = Math.max(data[i], data[i + 2]);
+    const a = Math.min(1, Math.max(0, (none - (data[i + 1] - most)) / span));
+    data[i + 3] = Math.round(a * 255);
+    if (a < 1) data[i + 1] = Math.min(data[i + 1], most);
+  }
+  // the few pixels beside the ground still hold some of its colour: take it out
+  const alpha = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) alpha[p] = data[p * 4 + 3];
+  const R = fire ? 9 : 3;
+  for (let y = R; y < h - R; y++) {
+    for (let x = R; x < w - R; x++) {
+      const p = y * w + x;
+      if (!alpha[p]) continue;
+      let near = 0;
+      for (let d = 1; d <= R && !near; d++) if (alpha[p - d] < 128 || alpha[p + d] < 128 || alpha[p - d * w] < 128 || alpha[p + d * w] < 128) near = 1 - (d - 1) / R;
+      if (!near) continue;
+      const i = p * 4;
+      if (pink) {
+        const k = Math.min(1, Math.max(0, Math.min(data[i] - data[i + 1], (data[i + 2] - data[i + 1]) * 1.83) / 254));
+        if (!k) continue;
+        if (k > 0.85) { data[i + 3] = 0; continue; }
+        for (let c = 0; c < 3; c++) data[i + c] = Math.min(255, Math.max(0, Math.round((data[i + c] - k * ground[c]) / (1 - k))));
+        data[i + 3] = Math.round((1 - k) * 255);
+      } else if (fire) {
+        // from yellow-green to the orange of the flame
+        const most = data[i] * 0.62;
+        if (data[i + 1] > most) data[i + 1] = Math.round(data[i + 1] + (most - data[i + 1]) * Math.min(1, near * 1.6));
+      } else data[i + 1] = Math.min(data[i + 1], Math.max(data[i], data[i + 2]));
+    }
+  }
+  if (moon) moonlit(data, w, h);
+  return labelled(data, w, h);
+}
+
+function mirrored(fig) {
+  const rgba = Buffer.alloc(fig.rgba.length);
+  for (let y = fig.y0; y < fig.y0 + fig.bh; y++) {
+    for (let x = fig.x0; x < fig.x0 + fig.bw; x++) fig.rgba.copy(rgba, (y * fig.sw + fig.sw - 1 - x) * 4, (y * fig.sw + x) * 4, (y * fig.sw + x + 1) * 4);
+  }
+  return { ...fig, rgba, x0: fig.sw - fig.x0 - fig.bw, foot: fig.sw - 1 - fig.foot };
+}
+
+const median = (v) => [...v].sort((a, b) => a - b)[v.length >> 1];
+
+/** The middle of the head across the sheet: the top third of the figure. */
+function headX(fig) {
+  let sum = 0, n = 0;
+  for (let y = fig.y0; y < fig.y0 + fig.bh * 0.3; y++) {
+    for (let x = fig.x0; x < fig.x0 + fig.bw; x++) if (fig.rgba[(y * fig.sw + x) * 4 + 3] > 128) { sum += x; n++; }
+  }
+  return sum / n;
+}
+
+/** How much of its sheet a figure covers. */
+function area(fig) {
+  let n = 0;
+  for (let y = fig.y0; y < fig.y0 + fig.bh; y++) {
+    for (let x = fig.x0; x < fig.x0 + fig.bw; x++) if (fig.rgba[(y * fig.sw + x) * 4 + 3] > 128) n++;
+  }
+  return n;
+}
+
+/** Width of a fist on the smith's turned sheets, in their pixels. */
+const FIST_W = 62;
+
+/** The raised fist: the patch of bare skin that reaches farthest right, below the face. */
+function findFist(fig, inward = false) {
+  const { rgba, sw, x0, y0, bw, bh } = fig;
+  const skin = (x, y) => {
+    const i = (y * sw + x) * 4;
+    return rgba[i + 3] > 200 && rgba[i] > 200 && rgba[i + 1] > 140 && rgba[i + 2] > 100 && rgba[i] - rgba[i + 2] > 45 && rgba[i] - rgba[i + 1] > 20;
+  };
+  const seen = new Set();
+  let best = null;
+  for (let y = y0; y < y0 + bh; y++) {
+    for (let x = x0; x < x0 + bw; x++) {
+      if (seen.has(y * sw + x) || !skin(x, y)) continue;
+      const c = { n: 0, bx: x, ay: y, by: y, pts: [] };
+      const stack = [[x, y]];
+      seen.add(y * sw + x);
+      while (stack.length) {
+        const [px, py] = stack.pop();
+        c.n++; c.pts.push([px, py]); c.bx = Math.max(c.bx, px); c.ay = Math.min(c.ay, py); c.by = Math.max(c.by, py);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const [qx, qy] = [px + dx, py + dy];
+          if (seen.has(qy * sw + qx) || !skin(qx, qy)) continue;
+          seen.add(qy * sw + qx);
+          stack.push([qx, qy]);
+        }
+      }
+      const at = ((c.ay + c.by) / 2 - y0) / bh;
+      if (c.n > 700 && at > 0.33 && at < 0.82 && (!best || c.bx > best.bx)) best = c;
+    }
+  }
+  if (!best) throw new Error('no fist found');
+  // the forearm runs into the fist: take the end of the arm, which is the fist
+  const mean = (pts, k) => pts.reduce((sum, p) => sum + p[k], 0) / pts.length;
+  const xs = best.pts.map((p) => p[0]);
+  const level = best.bx - Math.min(...xs) > 1.4 * (best.by - best.ay); // punching straight out
+  const ax = Math.min(...xs);
+  let end = best.pts.filter(([px]) => (inward ? px < ax + FIST_W : px > best.bx - FIST_W));
+  if (!level && !inward) {
+    const high = best.pts.filter((p) => p[1] < best.ay + FIST_W);
+    const low = best.pts.filter((p) => p[1] > best.by - FIST_W);
+    end = mean(high, 0) > mean(low, 0) - 25 ? high : low; // raised, or hanging at the side
+  }
+  return { x: mean(end, 0), y: mean(end, 1) - 6, r: 42 };
+}
+
+async function turnHero(out) {
+  for (const view of TURN_VIEWS) {
+    const figs = huntFigures(await turnSheet(`turn-hero-${view}`), 4, 2, false);
+    const scale = HUNT_HERO_H / figs[0].bh;
+    const ground = [0, 4].map((a) => Math.max(...figs.slice(a, a + 4).map((f) => f.y0 + f.bh - 1)));
+    const lean = figs[0].foot - headX(figs[0]); // standing: the weight's middle against the head's
+    const poses = [['stand', 0], ['lunge', 1], ...TURN_RUN[view].map((n, i) => [`run${i + 1}`, n])];
+    for (const [pose, n] of poses) {
+      const fig = figs[n];
+      const key = `hunt-hero-${view}-${pose}`;
+      const at = await place(fig, scale, key);
+      // running towards us, the arm of frame 3 lies across the chest: the fist is its inner end
+      const fist = findFist(fig, view === 'front' && n === 2);
+      await huntFist(key, at.px(fist.x), at.py(fist.y), fist.r * scale);
+      const running = pose.startsWith('run');
+      const footX = running ? headX(fig) + lean : fig.foot;
+      out[key] = { w: at.w, h: at.h, footX: at.x(footX), footY: at.y(running ? ground[(n / 4) | 0] : fig.base), handX: at.x(fist.x), handY: at.y(fist.y) };
+    }
+  }
+}
+
+async function turnMobs(out, place_) {
+  for (const [c, kind] of ['a', 'b', 'boss'].entries()) {
+    const sheetName = `${place_}-${kind}`;
+    const fire = place_ === 'fire';
+    const look = { fire, moon: place_ === 'swamp' };
+    const figs = huntFigures(await turnSheet(`turn-${sheetName}`, look), 4, 2, fire);
+    const s = HUNT_MOBS[place_][c] / median(figs.slice(0, 4).map((f) => f.bh));
+    for (const [col, view] of TURN_VIEWS.entries()) {
+      for (const r of [0, 1]) {
+        let fig = figs[r * 4 + col];
+        if (TURN_MIRROR[sheetName]?.includes(col)) fig = mirrored(fig);
+        let scale = s;
+        const patch = TURN_PATCH[sheetName]?.[`${view}-${r + 1}`];
+        if (patch) {
+          const [name, cols, rows, n] = patch;
+          const drawn = huntFigures(await turnSheet(name, look), cols, rows, fire)[n];
+          // as much of the screen as the cell it replaces; a single picture of a blow, as the walk beside it
+          scale = s * Math.sqrt(area(name.startsWith('attack-') ? figs[col] : fig) / area(drawn));
+          fig = drawn;
+        }
+        const key = `hunt-${sheetName}-${view}-${r + 1}`;
+        const at = await place(fig, scale, key);
+        out[key] = { w: at.w, h: at.h, footX: at.x(fig.foot), footY: at.y(fig.base) };
+      }
+    }
+  }
+}
+
 async function hunt(places) {
   const out = {};
   const hero = huntFigures(await huntSheet('hunt-hero', false), 2, 2, false);
@@ -899,6 +1107,7 @@ async function hunt(places) {
     await huntFist(key, at.px(fx), at.py(fy), fr * s);
     out[key] = { w: at.w, h: at.h, footX: at.x(((i % 3) + HUNT_RUN.x) * (fig.sw / 3)), footY: at.y(HUNT_RUN.ground[(i / 3) | 0] * fig.sw), handX: at.x(fx), handY: at.y(fy) };
   }
+  await turnHero(out);
   for (const name of places) {
     const fire = name === 'fire';
     const figs = huntFigures(await huntSheet(`hunt-${name}-mobs`, fire), 3, 2, fire);
@@ -913,9 +1122,10 @@ async function hunt(places) {
     }
     await sharp(resolve(HUNT_DONE, `hunt-${name}-ground.jpg`)).resize(900, 1600, { fit: 'fill' })
       .webp({ quality: 58, effort: 6 }).toFile(resolve(ASSETS, `hunt-${name}-ground.webp`));
+    await turnMobs(out, name);
   }
   writeFileSync(HUNT_TS, `// Generated by scripts/owner-art.mjs hunt: do not edit by hand.
-/** Size, where the feet stand (0-1) and, for the smith, the middle of the front fist. Mobs face left, he faces right. */
+/** Size, where the feet stand (0-1) and, for the smith, the middle of the front fist. Mobs seen from the side face left; turned views and the smith face right. */
 export interface HuntPic { w: number; h: number; footX: number; footY: number; handX?: number; handY?: number }
 
 export const HUNT_PICS: Record<string, HuntPic> = {
@@ -1000,11 +1210,101 @@ ${stands.map((v) => `  ${lit(v)},`).join('\n')}
 `);
 }
 
+// ---------- round 10: adventurers 9-12 ----------
+// One sheet a person, 3 x 2: ok ask sad / ready win hurt. `head` in ok and hurt is the portrait's head for
+// src/view/heads.ts: left, top, right (horns, ears, hat), chin, eyes; in view units, printed in the file's pixels.
+const NEW_DONE = resolve(ROOT, 'art-request/round-10/done');
+const NEW_CELLS = { ok: [0, 0], ask: [1, 0], sad: [2, 0], ready: [0, 1], win: [1, 1], hurt: [2, 1] };
+// The foxkin's bare fists; the bearkin and the mage make the same ones, larger or elsewhere.
+const FOX_READY = [28, [123, 238], [[86, 248], [87, 236], [95, 225], [102, 215], [109, 207], [116, 207], [125, 201], [135, 206], [151, 216], [152, 230], [158, 232], [162, 242], [156, 251], [146, 254], [140, 249], [136, 254], [129, 259], [121, 261], [119, 265], [113, 268], [104, 265], [96, 258]]];
+const FOX_WIN = [50, [114, 108], [[73, 96], [75, 91], [81, 86], [87, 80], [94, 79], [102, 71], [109, 74], [115, 72], [130, 79], [145, 88], [145, 99], [142, 107], [147, 111], [149, 117], [146, 122], [136, 124], [128, 120], [124, 124], [116, 126], [108, 128], [105, 131], [96, 132], [89, 126], [84, 119], [82, 111]]];
+/** The same fist with its top at `to` instead of `from`, `sx` x `sy` as large. */
+const likeFist = ([angle, hand, outline], from = [0, 0], to = from, sx = 1, sy = sx) => {
+  const move = ([x, y]) => [Math.round(to[0] + (x - from[0]) * sx), Math.round(to[1] + (y - from[1]) * sy)];
+  return grip(move(hand), angle, outline.map(move));
+};
+const NEWCOMERS = [
+  { // 9 foxkin
+    ok: f([205, 135], 42, 185, 225, { head: [148, 10, 305, 185, 120] }),
+    ask: f([825, 155], 52, 213, 760, { cut: 515 }),
+    sad: f([1235, 130], 32, 190, 1250),
+    ready: f([255, 735], 630, 780, 275, likeFist(FOX_READY)),
+    win: f([790, 715], 620, 782, 790, likeFist(FOX_WIN)),
+    hurt: f([1335, 745], 628, 790, 1235, { head: [1237, 620, 1433, 793, 735] }),
+  },
+  { // 10 lady knight
+    ok: f([215, 115], 20, 165, 215, { head: [150, 20, 303, 165, 104] }),
+    ask: f([830, 145], 25, 200, 750, { cut: 506 }),
+    sad: f([1240, 120], 18, 165, 1260),
+    ready: f([255, 730], 622, 778, 290, grip([146, 219], 28, [[107, 219], [115, 201], [121, 197], [126, 187], [137, 186], [146, 179], [154, 182], [176, 195], [177, 211], [184, 213], [187, 221], [184, 230], [172, 235], [165, 231], [162, 238], [155, 242], [148, 244], [146, 248], [140, 250], [131, 247], [122, 240], [109, 230]])),
+    win: f([790, 715], 612, 772, 790, grip([128, 75], 50, [[84, 60], [87, 54], [99, 51], [102, 44], [109, 45], [114, 36], [129, 37], [142, 42], [161, 56], [160, 67], [158, 74], [164, 78], [165, 86], [160, 93], [152, 94], [143, 91], [139, 88], [138, 92], [131, 93], [121, 96], [118, 99], [111, 99], [105, 95], [97, 88], [94, 79]])),
+    hurt: f([1325, 730], 615, 783, 1250, { head: [1243, 610, 1418, 785, 730] }),
+  },
+  { // 11 bearkin: in `head`, the chin inside the beard
+    ok: f([245, 110], 25, 182, 250, { head: [188, 22, 322, 160, 97] }),
+    ask: f([825, 145], 42, 225, 745, { cut: 511 }),
+    sad: f([1265, 115], 30, 190, 1290),
+    ready: f([245, 730], 632, 795, 275, likeFist(FOX_READY, [125, 201], [77, 161], 1.24, 1.2)),
+    win: f([785, 710], 618, 795, 790, likeFist(FOX_WIN, [102, 71], [119, 22], 1.21, 1.18)),
+    hurt: f([1335, 735], 630, 800, 1245, { head: [1255, 625, 1407, 776, 715] }),
+  },
+  { // 12 old mage, on magenta: the crown is under the hat, the chin under the beard
+    ok: f([220, 150], 65, 195, 235, { head: [104, 15, 361, 195, 133] }),
+    ask: f([830, 165], 80, 218, 740, { cut: 517 }),
+    sad: f([1240, 150], 65, 198, 1270),
+    ready: f([255, 745], 665, 795, 290, likeFist(FOX_READY, [125, 201], [73, 201])),
+    win: f([790, 730], 655, 790, 785, likeFist(FOX_WIN, [102, 71], [113, 59])),
+    hurt: f([1330, 745], 660, 795, 1240, { head: [1196, 603, 1459, 795, 745] }),
+  },
+];
+const START10 = '// ---- generated by scripts/owner-art.mjs newcomers: do not edit by hand ----';
+const END10 = '// ---- end of newcomers ----';
+
+async function newcomers() {
+  const sets = [];
+  for (const [i, poses] of NEWCOMERS.entries()) {
+    const n = i + 9;
+    const sheet = await keySheet(`adv-${n}-poses`, n === 12, NEW_DONE);
+    const figs = Object.fromEntries(Object.entries(NEW_CELLS).map(([pose, [c, r]]) => [pose, figure(sheet, 3, 2, c, r, poses[pose])]));
+    // one scale for the person: the tallest pose is 720; the portrait is 640 tall like the others
+    const s = 720 / Math.max(...Object.values(figs).map((g) => g.bh));
+    const set = {};
+    for (const [pose, fig] of Object.entries(figs)) {
+      const p = poses[pose];
+      const key = `adv-${n}-${pose}`;
+      const size = pose === 'ok' ? 640 / fig.bh : s;
+      const at = await place(fig, size, key, pose === 'hurt' ? hurtCanvas(fig, p, s) : undefined);
+      set[pose] = entry(key, at, p, size, fig.k);
+      if (pose === 'ask') set.ask.cutY = at.y(p.cut);
+      // as much of them below the face as `ask` shows above the counter
+      if (pose === 'sad') set.sad.cutY = Math.min(1, at.y(p.face[1] + poses.ask.cut - poses.ask.face[1]));
+      if (p.outline) Object.assign(set[pose], await fist(key, at, p));
+      if (p.head) console.log(`  '${key}': [${[at.px(p.head[0]), at.py(p.head[1]), at.px(p.head[2]), at.py(p.head[3]), at.py(p.head[4])].map(Math.round).join(', ')}],`);
+    }
+    sets.push(set);
+  }
+  if (!sets.every((v) => v.win.fist && v.ready.fist)) return console.log('no fists yet: poses.ts left alone');
+  const made = `${START10}
+ADVENTURERS.push(
+${sets.map(({ win, ask, ready, hurt }) => `  {
+${Object.entries({ win, ask, ready, hurt }).map(([k, v]) => `    ${k}: ${lit(v)},`).join('\n')}
+  },`).join('\n')}
+);
+SAD.push(
+${sets.map((v) => `  ${lit(v.sad)},`).join('\n')}
+);
+${END10}`;
+  const ts = readFileSync(POSES_TS, 'utf8').replace(/\r\n/g, '\n');
+  const a = ts.indexOf(START10);
+  writeFileSync(POSES_TS, a < 0 ? `${ts.trimEnd()}\n\n${made}\n` : `${ts.slice(0, a)}${made}${ts.slice(ts.indexOf(END10) + END10.length)}`);
+}
+
 const cmd = process.argv[2];
 if (cmd === 'cut') await cut();
 else if (cmd === 'round2') await round2();
 else if (cmd === 'fists') await fists();
 else if (cmd === 'sheet') await sheet();
 else if (cmd === 'shop') await shop();
+else if (cmd === 'newcomers') await newcomers();
 else if (cmd === 'hunt') await hunt(process.argv[3] ? process.argv[3].split(',') : HUNT_PLACES);
-else console.log('usage: node scripts/owner-art.mjs cut|round2|fists|sheet|shop|hunt [places]');
+else console.log('usage: node scripts/owner-art.mjs cut|round2|fists|sheet|newcomers|shop|hunt [places]');

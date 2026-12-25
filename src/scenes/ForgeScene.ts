@@ -19,6 +19,7 @@ import { NAV_HEIGHT, bottomNav } from '../view/nav';
 import { previewStats } from '../view/preview';
 import { music, sfx } from '../view/sound';
 import { C, INK, button, coinBar, fitText, onShutdown, plate, tappable, toast, txt } from '../view/ui';
+import { bookPic, openRecipes } from './RecipeSheet';
 import { showTutorial } from './TutorialOverlay';
 import { drawBlow } from './forge/blowIcon';
 import { ForgeDwarf, dwarfLoad } from './forge/dwarf';
@@ -33,6 +34,10 @@ const pick: Choice = { type: 'sword', metal: null, core: null, grip: null };
 const LAYER = { plank: 4, bench: 5, shelf: 6, fx: 20, dive: 90 };
 const POT_X = 282;
 const STRIP = 92;
+/** The type picker is one strip that slides under a finger: nine do not fit across. The seventh peeks in. */
+const TYPE = { y: 252, w: 100, h: 100, pitch: 108, edge: 12 };
+/** In the order the blessing opens them, so that what can be made comes first. */
+const TYPES = [...WEAPON_TYPES].sort((a, b) => BLESSING.typeLevel[a] - BLESSING.typeLevel[b]);
 const SOCKET_X = 76;
 const GAUGE = { x: 462, top: 340, w: 226 };
 
@@ -53,6 +58,11 @@ export class ForgeScene extends Phaser.Scene {
   private gauges!: Gauges;
   private last = 0;
   private leaving = false;
+  /** How far the type strip is slid, the strip itself, and where a finger took hold of it. */
+  private typeAt = 0;
+  private typeStrip: Phaser.GameObjects.Container | null = null;
+  private typeArrows: Phaser.GameObjects.Text[] = [];
+  private typeHeld: number | null = null;
   /** The pair whose pieces spark at each other, and when they do next. */
   private linked: [Slot, Slot] | null = null;
   private sparkIn = 0;
@@ -98,6 +108,7 @@ export class ForgeScene extends Phaser.Scene {
     this.sockets = this.add.container().setDepth(LAYER.bench);
     this.spell = this.add.container().setDepth(LAYER.bench);
     this.tune = this.add.container().setDepth(LAYER.bench);
+    this.addBook();
     coinBar(this, t('title.forge'));
     bottomNav(this, 'forge');
     // flames that leap high stay behind the tabs
@@ -105,6 +116,11 @@ export class ForgeScene extends Phaser.Scene {
     craftSwitch(this, 'forge');
     for (const it of this.children.list.slice(before)) (it as Phaser.GameObjects.Container).setDepth(LAYER.bench);
     this.body = this.add.container().setDepth(LAYER.bench);
+    this.typeHeld = null;
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (this.typeHeld !== null && p.isDown) this.slideTypes(this.typeHeld + p.downX - p.x);
+    });
+    this.input.on('pointerup', () => (this.typeHeld = null));
     this.draw();
     this.brewed(true);
     this.dwarf = null;
@@ -177,7 +193,7 @@ export class ForgeScene extends Phaser.Scene {
   }
 
   private draw(): void {
-    this.scroll = this.scrolled === this.active ? (this.list?.offset() ?? 0) : 0;
+    this.scroll = this.scrolled === this.active ? (this.list?.offset() ?? this.scroll) : 0;
     this.scrolled = this.active;
     this.list?.destroy();
     this.list = null;
@@ -210,6 +226,36 @@ export class ForgeScene extends Phaser.Scene {
     });
   }
 
+  /** The recipe book, on the wall beside the metal's place; not while the first steps are being taught. */
+  private addBook(): void {
+    if (getState().tutorial < TUTORIAL.sell) return;
+    const x = 200;
+    const { y } = this.socketAt('metal');
+    // its name answers to a finger as well
+    const box = this.add.container(x, y + 14, [
+      plate(this, 0, -14, 104, 104, 'round'),
+      this.add.image(0, -16, bookPic(this)).setDisplaySize(84, 84),
+      txt(this, 0, 50, t('recipes.open'), 26, INK.gold, { weight: 700, stroke: true }),
+    ]).setDepth(LAYER.bench);
+    tappable(box, 108, 136, () => this.openBook(), () => !this.leaving);
+  }
+
+  private openBook(): void {
+    // the shelf under the sheet must not be dragged along with it
+    this.scroll = this.list?.offset() ?? 0;
+    this.list?.destroy();
+    this.list = null;
+    openRecipes(this, recipe => this.use(recipe), () => this.draw());
+  }
+
+  /** A recipe from the book goes into the three places, each part flying to the pot. */
+  private use(recipe: Recipe): void {
+    pick.type = recipe.type;
+    for (const slot of SLOTS) pick[slot] = null;
+    this.brewed(true);
+    for (const slot of SLOTS) this.choose(slot, recipe[slot], this.socketAt(slot));
+  }
+
   /** A tappable framed box. */
   private tile(x: number, y: number, w: number, h: number, selected: boolean, onTap: () => void): Phaser.GameObjects.Container {
     const box = this.add.container(x, y, [plate(this, 0, 0, w, h, selected ? 'slot-on' : 'slot')]);
@@ -219,10 +265,12 @@ export class ForgeScene extends Phaser.Scene {
 
   private drawTypes(): void {
     const open = unlockedTypes(blessingShown(getState()));
-    WEAPON_TYPES.forEach((type, i) => {
+    const strip = (this.typeStrip = this.add.container());
+    this.body.add(strip);
+    TYPES.forEach((type, i) => {
       const locked = !open.includes(type);
-      const x = 22 + 53 + i * 114;
-      const box = this.tile(x, 252, 106, 100, type === pick.type, () => {
+      const x = TYPE.edge + TYPE.w / 2 + i * TYPE.pitch;
+      const box = this.tile(x, TYPE.y, TYPE.w, TYPE.h, type === pick.type, () => {
         if (locked) return toast(this, t('forge.locked', { level: BLESSING.typeLevel[type] }));
         if (type === pick.type) return;
         pick.type = type;
@@ -230,11 +278,26 @@ export class ForgeScene extends Phaser.Scene {
         this.brewed();
         this.pot.jolt();
       });
-      this.body.add(box);
+      box.on('pointerdown', () => (this.typeHeld = this.typeAt));
+      strip.add(box);
       const picture = fit(this.add.image(0, -14, art(weaponKey({ type }))), 62).setAlpha(locked ? 0.25 : 1);
       if (locked) picture.setTint(0x555555);
-      box.add([picture, txt(this, 0, 30, locked ? `🔒${BLESSING.typeLevel[type]}` : t(`type.${type}`), 26, locked ? INK.dim : INK.cream, { weight: 600, stroke: true })]);
+      box.add([picture, fitText(txt(this, 0, 30, locked ? `🔒${BLESSING.typeLevel[type]}` : t(`type.${type}`), 26, locked ? INK.dim : INK.cream, { weight: 600, stroke: true }), TYPE.w - 6)]);
     });
+    // there is more that way
+    this.typeArrows = [-1, 1].map(side => txt(this, side < 0 ? 9 : 711, TYPE.y - 14, side < 0 ? '‹' : '›', 52, INK.gold, { weight: 700, stroke: true }));
+    this.body.add(this.typeArrows);
+    // the picked one is never left off the edge (a recipe from the book may pick a far one)
+    const left = TYPE.edge + TYPES.indexOf(pick.type) * TYPE.pitch;
+    this.slideTypes(Phaser.Math.Clamp(this.typeAt, left + TYPE.w + TYPE.edge - this.scale.width, left - TYPE.edge));
+  }
+
+  private slideTypes(to: number): void {
+    const max = TYPE.edge * 2 + (TYPES.length - 1) * TYPE.pitch + TYPE.w - this.scale.width;
+    this.typeAt = Phaser.Math.Clamp(to, 0, max);
+    this.typeStrip?.setX(-this.typeAt);
+    this.typeArrows[0]?.setVisible(this.typeAt > 4);
+    this.typeArrows[1]?.setVisible(this.typeAt < max - 4);
   }
 
   /** What the open orders want; the type and the element light up when what is picked has them. */

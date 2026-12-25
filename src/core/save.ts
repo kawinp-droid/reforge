@@ -1,24 +1,18 @@
 import { cleanAlchemy } from './alchemy';
-import { LEGACY_UNLOCK_CLEARS, SAVE_VERSION, SHOP } from './config';
+import { RESTART_BEFORE, SAVE_VERSION, SHOP } from './config';
 import { DUNGEONS } from './data';
 import { newGame } from './game';
-import { cleanBosses, cleanFloors, cleanGuild, cleanHelpers, cleanHunt, cleanOrders, cleanPaths, cleanPedlar, cleanStories, cleanVisitor, soundSave } from './saveShape';
+import { cleanBosses, cleanFloors, cleanHelpers, cleanHunt, cleanOrders, cleanPaths, cleanPedlar, cleanStage, cleanStories, cleanVisitor, soundSave } from './saveShape';
 import { ownedSets } from './stories';
 import type { GameState } from './types';
 
 export { SAVE_VERSION };
 export const SAVE_KEY = 'reforge.save';
 export const BAD_KEY = 'reforge.save.bad';
+/** The save the player had before everybody started over: kept on the device, never read by the game. */
+export const OLD_KEY = 'reforge.save.old';
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
-
-/** What was open when trips alone opened the dungeons. */
-function legacyPaths(cleared: unknown): string[] {
-  const done = (cleared ?? {}) as Record<string, number>;
-  const open: string[] = [];
-  for (let i = 0; i < LEGACY_UNLOCK_CLEARS.length && done[DUNGEONS[i].id] >= LEGACY_UNLOCK_CLEARS[i]; i++) open.push(DUNGEONS[i + 1].id);
-  return open;
-}
 
 /** The later upgrades are never worth rejecting a save over: a bad level is level 1, one too high is the highest. */
 function cleanUpgrades(u: Record<string, unknown>): Record<string, unknown> {
@@ -29,8 +23,8 @@ function cleanUpgrades(u: Record<string, unknown>): Record<string, unknown> {
 
 const kind = (v: unknown): string => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 
-/** A save as text or as parsed JSON; null when damaged. Missing fields come from a new game. */
-export function parseSave(raw: unknown): GameState | 'newer' | null {
+/** A save as text or as parsed JSON; null when damaged, 'old' when it is from before the fresh start. Missing fields come from a new game. */
+export function parseSave(raw: unknown): GameState | 'newer' | 'old' | null {
   let data = raw;
   if (typeof raw === 'string') {
     try {
@@ -43,8 +37,8 @@ export function parseSave(raw: unknown): GameState | 'newer' | null {
   const saved = data as Record<string, unknown>;
   if (typeof saved.v !== 'number') return null;
   if (saved.v > SAVE_VERSION) return 'newer';
-  // 1 had no orders, 1 and 2 no hunts, 1 to 3 no bigger shop or pedlar: the defaults below bring them up to date
-  if (![1, 2, 3, SAVE_VERSION].includes(saved.v)) return null;
+  if (!Number.isInteger(saved.v) || saved.v < 1) return null;
+  if (saved.v < RESTART_BEFORE) return 'old';
 
   const fresh: Record<string, unknown> = { ...newGame(0, 1) };
   const out: Record<string, unknown> = { ...fresh };
@@ -74,8 +68,8 @@ export function parseSave(raw: unknown): GameState | 'newer' | null {
       out[key] = cleanStories(value);
       continue;
     }
-    // settled below, once `cleared` and `stories` are in
-    if (key === 'paths' || key === 'guild' || key === 'forgeSet') continue;
+    // settled below, once `stories` is in
+    if (key === 'paths' || key === 'stage' || key === 'finished' || key === 'forgeSet' || key === 'restarted') continue;
     if (key === 'helpers') {
       out[key] = cleanHelpers(value);
       continue;
@@ -92,22 +86,44 @@ export function parseSave(raw: unknown): GameState | 'newer' | null {
   }
   out.upgrades = cleanUpgrades(out.upgrades as Record<string, unknown>);
   out.floors = cleanFloors(saved.floors, out.bosses as string[]);
-  // a save from before paths, or a broken list: what its trips had opened stays open
-  out.paths = cleanPaths(saved.paths) ?? legacyPaths(out.cleared);
-  out.guild = cleanGuild(saved.guild, out.paths as string[]);
+  out.paths = cleanPaths(saved.paths) ?? [];
+  out.stage = cleanStage(saved.stage);
+  out.finished = saved.finished === true && (out.paths as string[]).length === DUNGEONS.length - 1;
   // a set that is not the player's (or not known here) is put away
   out.forgeSet = ownedSets({ stories: out.stories as string[] }).find(x => x === saved.forgeSet) ?? '';
+  out.restarted = saved.restarted === true;
   out.v = SAVE_VERSION;
   out.visitor = cleanVisitor(out.visitor);
   return soundSave(out) ? (out as unknown as GameState) : null;
 }
 
-/** The device save, or a new game. Text that cannot be used is kept under BAD_KEY. */
+/** The new game of a player whose save is from before the fresh start: their settings and names stay. */
+function startAgain(raw: string, now: number, seed: number): GameState {
+  const s: GameState = { ...newGame(now, seed), restarted: true };
+  const old = JSON.parse(raw) as Record<string, unknown>;
+  const settings = (old.settings ?? {}) as Record<string, unknown>;
+  for (const k of ['music', 'sfx'] as const) if (typeof settings[k] === 'boolean') s.settings[k] = settings[k];
+  for (const k of ['heroName', 'shopName'] as const) {
+    const name = old[k];
+    if (typeof name === 'string' && name.trim() && name.length <= 40) s[k] = name;
+  }
+  return s;
+}
+
+/** The device save, or a new game. Text that cannot be used is kept under BAD_KEY, a save from before the fresh start under OLD_KEY. */
 export function loadSave(st: Store, now: number, seed: number): GameState {
   try {
     const raw = st.getItem(SAVE_KEY);
     if (raw !== null) {
       const save = parseSave(raw);
+      if (save === 'old') {
+        try {
+          st.setItem(OLD_KEY, raw);
+        } catch {
+          // full: the fresh start goes on without the copy
+        }
+        return startAgain(raw, now, seed);
+      }
       if (save && save !== 'newer') return save;
       if (raw && st.getItem(BAD_KEY) !== raw) st.setItem(BAD_KEY, raw);
     }

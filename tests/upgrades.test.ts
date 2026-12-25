@@ -4,7 +4,7 @@ import { mix } from '../src/core/alchemy';
 import { HUNT, SHOP } from '../src/core/config';
 import { HUNTS } from '../src/core/data';
 import { newGame, setTutorial, upgrade, upgradeCost, upgradeNeeds, upgradeShort, type Upgrade } from '../src/core/game';
-import { createRun, startWave, waveLoot } from '../src/core/hunt';
+import { createRun, startFloor } from '../src/core/hunt';
 import { quenchScore, quenchWindow } from '../src/core/minigame';
 import { rngFrom } from '../src/core/rng';
 import { parseSave } from '../src/core/save';
@@ -16,10 +16,10 @@ const at = (kind: Upgrade, level: number, patch: Partial<GameState> = {}): GameS
 const load = (s: unknown) => parseSave(JSON.stringify(s)) as GameState;
 
 describe('the old upgrades', () => {
-  it('doubles in price at each step', () => {
-    expect([1, 2, 3].map(l => upgradeCost('furnace', l))).toEqual([80, 160, 320]);
-    expect(upgradeCost('anvil', 9)).toBe(20480);
-    expect([1, 6].map(l => upgradeCost('shelf', l))).toEqual([60, 1920]);
+  it('rises in price at each step', () => {
+    expect([1, 2, 3].map(l => upgradeCost('furnace', l))).toEqual([400, 740, 1369]);
+    expect(upgradeCost('anvil', 9)).toBe(Math.round(400 * 1.9 ** 8));
+    expect([1, 6].map(l => upgradeCost('shelf', l))).toEqual([200, Math.round(200 * 3.3 ** 5)]);
   });
 
   it('asks for materials at three steps', () => {
@@ -56,8 +56,8 @@ describe('the old upgrades', () => {
 describe('the new upgrades', () => {
   it('start at level 1 and stop at 5', () => {
     expect([g.upgrades.tub, g.upgrades.cauldron, g.upgrades.bag]).toEqual([1, 1, 1]);
-    for (const [kind, base] of [['tub', 150], ['cauldron', 200], ['bag', 250]] as const) {
-      expect([1, 2].map(l => upgradeCost(kind, l))).toEqual([base, Math.round(base * 2.4)]);
+    for (const [kind, base, growth] of [['tub', 400, 5.4], ['cauldron', 200, 2.4], ['bag', 250, 2.4]] as const) {
+      expect([1, 2].map(l => upgradeCost(kind, l))).toEqual([base, Math.round(base * growth)]);
       const max = at(kind, 5);
       expect(upgrade(max, kind)).toBe(max);
     }
@@ -117,25 +117,21 @@ describe('the cauldron', () => {
 
 describe('the bag', () => {
   const total = (level: number, seed: number) => {
-    const run = createRun('mine', testWeapon('sword', 30), 1560, [], 1, level);
+    const run = createRun('mine', testWeapon('sword', 30), [], 1, level);
     const rng = rngFrom(seed);
-    let n = 0;
-    for (let wave = 1; wave <= HUNT.floors[0].waves.length; wave++) {
-      startWave(run, wave, rng);
-      expect(run.hidden).toHaveLength(waveLoot(run, wave));
-      n += run.hidden.length;
-    }
-    return n;
+    startFloor(run, 1, rng);
+    for (const p of run.packs) expect(p.hidden).toEqual(p.loot);
+    return run.packs.reduce((n, p) => n + p.loot.length, 0);
   };
   const base = () => Math.round(HUNTS.mine.loot * HUNT.floors[0].loot);
 
   it('leaves level 1 as it was', () => {
     expect(total(1, 4)).toBe(base());
-    const [a, b] = [createRun('mine', testWeapon('sword', 30), 1560), createRun('mine', testWeapon('sword', 30), 1560, [], 1, 1)];
+    const [a, b] = [createRun('mine', testWeapon('sword', 30)), createRun('mine', testWeapon('sword', 30), [], 1, 1)];
     const [x, y] = [rngFrom(2), rngFrom(2)];
-    startWave(a, 1, x);
-    startWave(b, 1, y);
-    expect(a.hidden).toEqual(b.hidden);
+    startFloor(a, 1, x);
+    startFloor(b, 1, y);
+    expect(a.packs).toEqual(b.packs);
     expect(x.seed()).toBe(y.seed());
   });
 

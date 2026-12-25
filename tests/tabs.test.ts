@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newGame, setTutorial } from '../src/core/game';
+import { SAVE_VERSION } from '../src/core/config';
 import { BAD_KEY, SAVE_KEY, parseSave } from '../src/core/save';
 import type { GameState } from '../src/core/types';
 import { createStore } from '../src/store';
@@ -70,7 +71,7 @@ describe('the game open twice', () => {
 
   it('never writes over a save from a newer version', () => {
     const { st, a } = two();
-    const newer = JSON.stringify({ v: 5, coins: 5 });
+    const newer = JSON.stringify({ v: SAVE_VERSION + 1, coins: 5 });
     st.data.set(SAVE_KEY, newer);
     a.act(s => ({ ...s, coins: 1 }));
     a.clock(1000);

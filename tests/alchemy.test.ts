@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { canMix, castScore, comboKey, mix, nextRiddle, smokeFor } from '../src/core/alchemy';
-import { ALCHEMY, SHOP } from '../src/core/config';
+import { xpToNext } from '../src/core/blessing';
+import { ALCHEMY, SHOP, STAGES } from '../src/core/config';
 import { BASE_MATERIALS, DUNGEONS, MATERIALS, PAIRS, REAGENTS, RECIPES, material } from '../src/core/data';
 import { buyMaterial, forge, newGame, rescueReady, setTutorial, takeRescue, tick, wholesalePrice } from '../src/core/game';
-import { openPath } from '../src/core/paths';
+import { passStage } from '../src/core/stages';
 import { rngFrom } from '../src/core/rng';
 import { parseSave } from '../src/core/save';
 import type { GameState, Rng } from '../src/core/types';
@@ -242,19 +243,19 @@ describe('riddles', () => {
   });
 
   it('comes with a blessing level, from a mix or from forging', () => {
-    const near: GameState = { ...s0, blessing: { level: 2, xp: 130 } };
+    const near: GameState = { ...s0, blessing: { level: 2, xp: xpToNext(2) - 2 } };
     const m = mix(near, ['iron', 'charcoal'], 0);
     expect(m.levelsGained).toBe(1);
     expect(m.riddle).not.toBe('steel');
     expect(m.state.alchemy.riddles).toEqual([m.riddle]);
-    const f = forge({ ...s0, blessing: { level: 2, xp: 130 } }, { type: 'sword', metal: 'iron', core: 'bone', grip: 'leather' }, 80);
+    const f = forge({ ...s0, blessing: { level: 2, xp: xpToNext(2) - 2 } }, { type: 'sword', metal: 'iron', core: 'bone', grip: 'leather' }, 80);
     expect(f.levelsGained).toBe(1);
     expect(f.state.alchemy.riddles).toHaveLength(1);
   });
 
   it('comes when a path is opened', () => {
-    const s: GameState = { ...g, coins: 1e6, cleared: { meadow: 99 }, bosses: ['meadow'], guild: 'mine' };
-    expect(openPath(s).alchemy.riddles).toHaveLength(1);
+    const s: GameState = { ...g, coins: 1e6, cleared: { meadow: STAGES.meadow.boss.trips }, bosses: ['meadow'], stage: { n: 3, given: true, levels: false } };
+    expect(passStage(s).alchemy.riddles).toHaveLength(1);
   });
 });
 

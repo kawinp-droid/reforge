@@ -2,20 +2,21 @@
 import { alchemyOpen, canMix, comboKey, mix, recipeFor } from '../src/core/alchemy';
 import { pairHints, unlockedTypes } from '../src/core/blessing';
 import { basePrice, craftStats, findPair, recipeKey, weaponElement } from '../src/core/craft';
-import { ALCHEMY, CRAFT, EXPEDITION, FORGE, HAGGLE, HELPERS, HUNT, SHOP, TUTORIAL } from '../src/core/config';
+import { ALCHEMY, CRAFT, FORGE, HAGGLE, HELPERS, HUNT, SHOP, STAGE, TUTORIAL } from '../src/core/config';
 import { MATERIALS, REAGENTS, RECIPES, dungeon } from '../src/core/data';
 import {
   buyMaterial, collectReturn, declineVisitor, forge, newGame, offerFor, rescueReady, sell, setTutorial, shelfSize,
   takeRescue, tick, unlockedDungeons, upgrade, upgradeCost, upgradeNeeds, upgradeShort, wholesalePrice, type Upgrade,
+  depthOf,
 } from '../src/core/game';
-import { successChance } from '../src/core/expedition';
+import { lossRisk, successChance } from '../src/core/expedition';
 import { buyFromPedlar, buyPedlarRiddle, pedlarPrice, riddlePrice } from '../src/core/pedlar';
 import { buySize, haggleAsk, haggleFor, haggleTake, showcaseAdd, showcasePlaces, showcaseRemove, sizeCost } from '../src/core/shop';
 import { acceptOrder, deliverOrder, dropOrder, fits, orderPay } from '../src/core/orders';
-import { giveToGuild, guildFits, openPath, pathStatus } from '../src/core/paths';
+import { giveToGuild, guildFits, guildRecipe, passStage, stageStatus } from '../src/core/stages';
 import { pick, rngFrom } from '../src/core/rng';
-import type { Element, GameState, HelperId, Material, Order, Recipe, Rng, Supply, Weapon } from '../src/core/types';
-import { FLOORS, clearWave, descend, endHunt, floorsCleared, huntBreaks, huntPrize, huntWear, openFloor, openHunts, startHunt } from '../src/core/hunting';
+import type { Element, GameState, HelperId, Material, Order, Quality, Recipe, Rng, Supply, Visitor, Weapon, WeaponAsk } from '../src/core/types';
+import { FLOORS, clearWave, descend, endHunt, floorLimit, floorsCleared, huntBreaks, huntPrize, huntWear, openFloor, openHunts, startHunt } from '../src/core/hunting';
 import { supplyCost } from '../src/core/supplies';
 import { playOuting } from './huntBot';
 import { HELPER_IDS, catPick, dwarfStop, forgedRecipes, hireCost, hireHelper, helperOpen, setDwarfRecipe, takeLoad, switchHelper, trainCost, trainHelper } from '../src/core/helpers';
@@ -29,13 +30,17 @@ const HUNT_AGAIN = 3 * 60; // open seconds before trying a boss again after bein
 const HUNT_NEXT = 120; // and before going on down after coming home by choice
 const HUNT_FLOORS = 6; // floors in one outing, at most
 const HUNT_LIFE = 55; // the life they want for the floor below
-const QUEST_START = 0.5; // the part of the clears after which the guild's weapon and the camp money are on their mind
+const PLAIN_STOCK = 4; // weapons on the shelf, as good as the next would be, from which they stop making more of the kind
+const USEFUL = 0.25; // the part of the town, by where they may go, that a weapon must do for to be worth making more of
+const SAVE_FROM = 0.85; // the part of the trips after which the camp money is put by
+const LOOK_AGAIN = 10; // seconds before they think again about what to forge after finding nothing worth it
 const SOLVE = 0.5; // the chance, each time they think about it, of working out a riddle they hold
-// turns down anyone below an even chance (a 10% loss risk at a loss share of 0.2)
-const maxLossRisk = () => EXPEDITION.lossShare / 2;
+const CAREFUL = 0.02; // anyone likelier than this not to come back waits while something better is made, if it can be
+const MAX_RISK = 0.15; // turns down anyone likelier than this not to come back
 const STUCK_SECONDS = 30 * 60;
 const EXPLORE = 0.2; // how often a recipe is tried just to see
 const ORDER_SECONDS = 30 * 60; // open time after which an order that will not come out is dropped
+const STEP_RESERVE = 5000; // the most coins kept back when buying a step of an upgrade
 const SIZE_RESERVE = 1000; // coins kept back when buying a bigger shop
 const PEDLAR_SPARE = 5; // buys from the pedlar while the coins are this many times the price
 const PEDLAR_EACH = 3;
@@ -60,8 +65,12 @@ export interface SimResult {
   firstReturnAtOpenMin: number | null;
   clearedAt: Record<string, number>;
   unlockedAt: Record<string, number>;
-  /** The open minute each condition of a path was first met, by the dungeon it opens. */
-  paths: Record<string, { clears?: number; boss?: number; weapon?: number }>;
+  /** The open minute each stage was passed, by dungeon and number ('mine2'). */
+  stages: Record<string, number>;
+  /** The open minute the last stage of the ruins was passed. */
+  finishedAt: number | null;
+  /** The longest stretch up to then without a stage, an upgrade, a shop size or a blessing level, and when it began. */
+  longestGap: { minutes: number; from: number };
   trips: number;
   lost: number;
   /** Alchemy recipes found and combinations that blew up. */
@@ -135,9 +144,26 @@ function sellable(s: GameState, r: Recipe): number {
   const w = { recipe: r, element: facts(r).element, stats: craftStats(r, 'normal', s.blessing.level), wear: 0 } as Weapon;
   const places = unlockedDungeons(s).slice(-2).map(dungeon);
   let ok = 0;
-  for (const a of s.town) for (const d of places) if (successChance(w, a, d) >= HELPERS.cat.minChance) ok++;
+  for (const a of s.town) for (const d of places) if (successChance(w, a, d, depthOf(s, d.id)) >= HELPERS.cat.minChance) ok++;
   return ok / (s.town.length * places.length);
 }
+
+const asMade = (s: GameState, r: Recipe, quality: Quality): Weapon =>
+  ({ recipe: r, element: facts(r).element, stats: craftStats(r, quality, s.blessing.level), wear: 0 } as Weapon);
+
+/** Whether this is worth a place on the shelf: not enough like it there, and enough people could go out with it at a risk the player accepts. */
+function useful(s: GameState, r: Recipe, quality: Quality): boolean {
+  const w = asMade(s, r, quality);
+  if (s.shelf.length < PLAIN_STOCK) return true;
+  if (s.shelf.filter(x => x.stats.power >= 0.75 * w.stats.power && (x.element === w.element || !w.element)).length >= PLAIN_STOCK) return false;
+  const places = unlockedDungeons(s).slice(-2);
+  const could = s.town.flatMap(a => places.filter(id => lossRisk(w, a, dungeon(id), depthOf(s, id)) <= MAX_RISK));
+  return could.length >= USEFUL * s.town.length * places.length;
+}
+
+/** The guild's ask as this player must meet it: with the quality their hands usually give. */
+const askFor = (ask: WeaponAsk, usual: Quality): WeaponAsk =>
+  ask.quality === 'good' && usual === 'normal' ? { ...ask, quality: usual, power: ask.power * STAGE.lowerQuality } : ask;
 
 /**
  * Gives the dwarf a recipe. A player who buys (`spare` coins and all) keeps him at the dearest one and buys its
@@ -246,14 +272,15 @@ const without = (s: GameState, kept: Record<string, number>): GameState => {
   return { ...s, materials };
 };
 
-/** Buys the next step: its coins at double to spare, and what the wholesaler has of the materials. */
+/** Buys the next step: its coins and as many again to spare (up to a limit), and what the wholesaler has of the materials. */
 function improve(s: GameState, kind: Upgrade, saved: number): GameState {
   const level = s.upgrades[kind];
   if (level >= SHOP.upgradeMax[kind]) return s;
   const short = upgradeShort(s, kind);
   if (short.some(x => prices.get(x.id) == null)) return s;
   const extra = short.reduce((sum, x) => sum + (x.n - x.have) * prices.get(x.id)!, 0);
-  if (s.coins - saved < 2 * upgradeCost(kind, level) + extra) return s;
+  const cost = upgradeCost(kind, level);
+  if (s.coins - saved < cost + Math.min(cost, STEP_RESERVE) + extra) return s;
   for (const x of short) s = buyMaterial(s, x.id, x.n - x.have);
   return upgrade(s, kind);
 }
@@ -282,7 +309,7 @@ function chooseRecipe(s: GameState, rng: Rng, alchemy: boolean, order?: Order): 
   if (!all.length) return null;
   if (!order && !pairHints(s.blessing.level) && rng.next() < EXPLORE) return pick(all, rng).r;
 
-  const target = dungeon(unlockedDungeons(s).slice(-1)[0]).element;
+  const target = dungeon((customer && s.visitor!.dungeon) || unlockedDungeons(s).slice(-1)[0]).element;
   let best = all[0].r;
   let bestValue = -1;
   for (const { r, coins } of all) {
@@ -358,14 +385,14 @@ function experiment(s: GameState, rng: Rng): string[] | null {
   return null;
 }
 
-export function simulate(opts: { /** Hires and trains the helpers as the coins allow. */ helpers?: boolean; /** Only collects what the helpers bring: no forging, selling or buying. */ waiter?: boolean; /** Plays on from here. */ start?: GameState;  seed: number; skill: number; openMinutes: number; sessionMinutes: number; gapMinutes: number; alchemy?: boolean; hunt?: boolean; /** Off: hunts with nothing but the weapon. */ supplies?: boolean; /** Plays on past the ruins, until the largest shop. */ endless?: boolean; onState?: (s: GameState) => void }): SimResult {
+export function simulate(opts: { /** Hires and trains the helpers as the coins allow. */ helpers?: boolean; /** Only collects what the helpers bring: no forging, selling or buying. */ waiter?: boolean; /** Plays on from here. */ start?: GameState;  seed: number; skill: number; openMinutes: number; sessionMinutes: number; gapMinutes: number; alchemy?: boolean; hunt?: boolean; /** Off: hunts with nothing but the weapon. */ supplies?: boolean; /** Plays on past the finish, until the largest shop. */ endless?: boolean; onState?: (s: GameState) => void }): SimResult {
   const alchemy = !!opts.alchemy;
   const rng = rngFrom(opts.seed * 7919 + 1);
   let now = opts.start?.lastSeen ?? 1_000_000;
   let s = opts.start ?? newGame(now, opts.seed);
   const out: SimResult = {
     clearedRuinsAtOpenMin: null, stuck: false, blessingAt: [0], firstReturnAtOpenMin: null,
-    clearedAt: {}, unlockedAt: {}, paths: {}, trips: 0, lost: 0, found: 0, failed: 0, sales: [],
+    clearedAt: {}, unlockedAt: {}, stages: {}, finishedAt: null, longestGap: { minutes: 0, from: 0 }, trips: 0, lost: 0, found: 0, failed: 0, sales: [],
     saleCoins: 0, orderCoins: 0, accepted: 0, delivered: 0, dropped: 0,
     upgradedAt: null, allUpgradedAt: null, stepAt: {}, sizeAt: [0], specialCoins: 0, firstOfferCoins: 0, walked: 0, pedlarCoins: 0, riddlesBought: 0, hiredAt: {}, catCoins: 0,
     hunts: 0, floorsCleared: 0, huntsWon: 0, bosses: 0, huntLoot: 0, supplyCoins: 0, supplied: 0,
@@ -375,7 +402,11 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
   let busy = 0; // seconds still spent at the alchemy table or in a dungeon
   let nextHunt = HUNT_EVERY;
   let nextBoss = 0; // the hunt for a boss that bars the way
-  let forged = 0;
+  let progress = { mark: '', at: 0 };
+  let nextLook = 0;
+  let weighed: Visitor | null = null; // the customer they have thought about making something better for
+  let madeFor: Recipe | null = null;
+  const usual: Quality = opts.skill >= 60 ? 'good' : 'normal';
   const since = new Map<number, number>(); // the second each open order was accepted
 
   const skillScore = () => {
@@ -412,10 +443,14 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
     for (const id of Object.keys(s.cleared)) out.clearedAt[id] ??= minute;
     for (const id of unlockedDungeons(s)) out.unlockedAt[id] ??= minute;
     while (out.blessingAt.length < s.blessing.level) out.blessingAt.push(minute);
-    if (s.cleared.ruins) {
-      out.clearedRuinsAtOpenMin ??= minute;
-      if (!opts.endless) break;
+    if (s.cleared.ruins) out.clearedRuinsAtOpenMin ??= minute;
+    if (out.finishedAt === null) {
+      const mark = [s.paths.length, s.stage.n, s.finished, s.shopSize, s.blessing.level, ...Object.values(s.upgrades)].join();
+      if (minute - progress.at > out.longestGap.minutes) out.longestGap = { minutes: minute - progress.at, from: progress.at };
+      if (mark !== progress.mark) progress = { mark, at: minute };
+      if (s.finished) out.finishedAt = minute;
     }
+    if (s.finished && !opts.endless) break;
 
     if (opts.waiter) {
       s = orderDwarf(s, 0);
@@ -438,32 +473,32 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
     }
 
     // the boss that bars the way is hunted by everyone; otherwise, hunters go for the furthest they are up to
-    const quest = pathStatus(s);
-    const barred = quest && !quest.boss.done && second >= nextBoss;
+    const quest = stageStatus(s);
+    const barred = quest?.floor && !quest.floor.done && second >= nextBoss;
     if ((barred || (opts.hunt && second >= nextHunt)) && s.tutorial >= TUTORIAL.done && s.shelf.length) {
       const w = [...s.shelf].sort((a, b) => b.stats.power - a.stats.power)[0];
       const pack = (id: string) => (opts.supplies === false ? [] : packFor(s, w, id));
       const ready = (id: string) => w.stats.power >= dungeon(id).power * HUNT_POWER && !huntBreaks(w, id, pack(id));
-      const boss = barred && ready(quest.boss.hunt) ? quest.boss.hunt : null;
+      const boss = barred && ready(quest!.dungeon) ? quest!.dungeon : null;
       const place = boss ?? (opts.hunt && second >= nextHunt ? openHunts(s).filter(ready).pop() : null);
       if (place) {
         const supplies = pack(place);
         const purse = s.coins;
         // on where the way is still unknown; a dungeon that is done, from where its boss still pays
         const from = floorsCleared(s, place) >= FLOORS ? HUNT.prizeFrom : openFloor(s, place);
+        const deepest = Math.max(floorLimit(s, place), floorsCleared(s, place));
         s = startHunt(s, w.id, place, supplies, from);
         out.supplyCoins += purse - s.coins;
         if (supplies.length) out.supplied++;
         const run = playOuting(place, w, opts.seed * 1000 + out.hunts, from,
-          (r, done) => done < HUNT_FLOORS && r.hero.hp + HUNT.floorHeal >= HUNT_LIFE && !huntBreaks({ ...w, wear: w.wear + done * huntWear(place, supplies) }, place, supplies),
+          (r, done) => done < HUNT_FLOORS && from + done <= deepest && r.hero.hp + HUNT.floorHeal >= HUNT_LIFE && !huntBreaks({ ...w, wear: w.wear + done * huntWear(place, supplies) }, place, supplies),
           supplies, huntPrize(s), s.upgrades.bag);
         for (const [i, f] of run.floors.entries()) {
           if (i) s = descend(s, w.id);
-          for (let wave = 1; wave <= f.cleared; wave++) s = clearWave(s, w.id, wave, f.waves[wave - 1]);
-          if (!run.beaten || i < run.floors.length - 1) out.floorsCleared++;
+          f.packs.forEach((loot, n) => { s = clearWave(s, w.id, n + 1, loot, f.won && n === f.packs.length - 1); });
+          if (f.won) out.floorsCleared++;
         }
-        const last = run.floors[run.floors.length - 1];
-        const home = endHunt(s, run.beaten, run.beaten ? last.waves[last.cleared] ?? [] : []);
+        const home = endHunt(s, run.beaten, run.floors[run.floors.length - 1].picked);
         s = home.state;
         out.hunts++;
         if (!run.beaten) out.huntsWon++;
@@ -503,17 +538,12 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
 
     const fit = guildFits(s)[0];
     if (fit) s = giveToGuild(s, fit.id);
-    const path = pathStatus(s);
-    if (path) {
-      const at = (out.paths[path.id] ??= {});
-      if (path.clears.done) at.clears ??= minute;
-      if (path.boss.done) at.boss ??= minute;
-      if (path.weapon.done) at.weapon ??= minute;
-    }
-    s = openPath(s);
-    const wanted = path && path.clears.have >= path.clears.need * QUEST_START ? path : null;
-    // the camp money is put by once it is what stands in the way
-    const saved = wanted && wanted.weapon.done && wanted.boss.done ? wanted.coins.need : 0;
+    const q = stageStatus(s);
+    s = passStage(s);
+    const after = stageStatus(s);
+    if (q && (after?.n !== q.n || after.dungeon !== q.dungeon)) out.stages[`${q.dungeon}${q.n}`] ??= minute;
+    // the camp money is put by once the other asks are nearly met
+    const saved = after?.coins && after.trips!.have >= SAVE_FROM * after.trips!.need ? after.coins.need : 0;
 
     s = dress(s);
 
@@ -536,9 +566,19 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
       if (s.tutorial < TUTORIAL.sell) s = setTutorial(s, TUTORIAL.sell);
       const offers = s.shelf.map(w => ({ w, ...offerFor(s, w.id)! }));
       if (s.visitor!.kind === 'adventurer') {
-        const good = offers.filter(o => o.lossRisk! <= maxLossRisk() + 1e-9).sort((a, b) => b.chance! - a.chance! || b.price - a.price)[0];
+        const safe = offers.filter(o => o.lossRisk! <= MAX_RISK + 1e-9).sort((a, b) => b.chance! - a.chance! || b.price - a.price);
+        const good = safe[0];
+        // a careful player: unless the risk is small already, the customer waits when something better can be made for them
+        if (weighed !== s.visitor && s.tutorial >= TUTORIAL.done && s.shelf.length < shelfSize(s) && !(good && good.lossRisk! <= CAREFUL)) {
+          weighed = s.visitor;
+          const a = s.town.find(x => x.id === s.visitor!.adventurerId)!;
+          const place = s.visitor!.dungeon!;
+          const r = chooseRecipe(s, rng, alchemy);
+          const risk = r ? lossRisk(asMade(s, r, usual), a, dungeon(place), depthOf(s, place)) : 1;
+          if (risk <= MAX_RISK && risk < (good?.lossRisk ?? 1)) madeFor = r;
+        }
         const before = s;
-        s = good ? sell(s, good.w.id, now) : declineVisitor(s);
+        if (!madeFor) s = good ? sell(s, good.w.id, now) : declineVisitor(s);
         if (good && s !== before) {
           out.saleCoins += s.coins - before.coins;
           idle = 0;
@@ -578,7 +618,7 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
       }
       s = orderDwarf(s, Math.max(0, s.coins - saved));
     }
-    if (opts.endless && !opts.start && sizeCost(s) === null) break;
+    if (opts.endless && !opts.start && out.finishedAt !== null && out.upgradedAt !== null && sizeCost(s) === null) break;
 
     const kept = keptBack(s, kinds, saved);
     for (const { id } of s.pedlar.stall?.goods ?? [])
@@ -609,20 +649,29 @@ export function simulate(opts: { /** Hires and trains the helpers as the coins a
       }
     }
 
-    if (s.shelf.length < shelfSize(s)) {
-      // the oldest open order first; the usual work when nothing on hand can make it
-      // and every other time the guild's weapon, while they still want it
-      const ask = wanted && !wanted.weapon.done && forged % 2 === 0 ? { type: wanted.weapon.type, element: null } as Order : undefined;
+    if (s.shelf.length < shelfSize(s) && (madeFor || second >= nextLook)) {
+      // the guild's weapon first, once it can be made well enough; until then its best parts are put by
+      const wanted = stageStatus(s)?.weapon;
+      const plan = wanted && !wanted.done && unlockedTypes(s.blessing.level).includes(wanted.type) ? guildRecipe(s, askFor(wanted, usual)) : null;
+      const parts = plan ? [plan.recipe.metal, plan.recipe.core, plan.recipe.grip] : [];
+      if (plan && !plan.enough) for (const id of parts) if (prices.get(id) == null) kept[id] = (kept[id] ?? 0) + 1;
+      const guilds = !madeFor && plan?.enough && parts.reduce((sum, id) => sum + cost(s, id, false), 0) <= s.coins ? plan.recipe : null;
+      // then the oldest open order; the usual work when nothing on hand can make it
       const free = without(s, kept);
-      const recipe = (ask ? chooseRecipe(free, rng, alchemy, ask) : null) ?? (s.orders.length ? chooseRecipe(free, rng, alchemy, s.orders[0]) : null) ?? chooseRecipe(free, rng, alchemy);
-      if (recipe) {
+      let recipe = madeFor ?? guilds ?? (s.orders.length ? chooseRecipe(free, rng, alchemy, s.orders[0]) : null);
+      if (!recipe) {
+        recipe = chooseRecipe(free, rng, alchemy);
+        if (recipe && !useful(s, recipe, usual)) recipe = null;
+      }
+      madeFor = null;
+      if (!recipe) nextLook = second + LOOK_AGAIN;
+      else {
         let mixes = 0;
         for (const id of [recipe.metal, recipe.core, recipe.grip]) {
           const got = obtain(s, id, skillScore);
           s = got.state;
           mixes += got.mixes;
         }
-        forged++;
         forging = { recipe, left: FORGE_SECONDS + mixes * MIX_SECONDS };
       }
     }

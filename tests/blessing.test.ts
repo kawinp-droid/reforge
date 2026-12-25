@@ -3,7 +3,7 @@ import { BLESSING_CAP, XP_MASTERPIECE, XP_NEW_DUNGEON, XP_PAIR, addXp, forgeXp, 
 
 describe('blessing', () => {
   it('needs more xp each level', () => {
-    expect([1, 2, 3].map(xpToNext)).toEqual([60, 132, 290]);
+    expect([1, 2, 3].map(xpToNext)).toEqual([180, 612, 2081]);
   });
 
   it('gives xp for forging', () => {
@@ -13,8 +13,8 @@ describe('blessing', () => {
   });
 
   it('levels up', () => {
-    expect(addXp({ level: 1, xp: 59 }, 1)).toEqual({ blessing: { level: 2, xp: 0 }, levelsGained: 1 });
-    expect(addXp({ level: 1, xp: 0 }, 200)).toEqual({ blessing: { level: 3, xp: 8 }, levelsGained: 2 });
+    expect(addXp({ level: 1, xp: 179 }, 1)).toEqual({ blessing: { level: 2, xp: 0 }, levelsGained: 1 });
+    expect(addXp({ level: 1, xp: 0 }, 800)).toEqual({ blessing: { level: 3, xp: 8 }, levelsGained: 2 });
   });
 
   it('stops at the cap', () => {
@@ -24,8 +24,8 @@ describe('blessing', () => {
 
   it('unlocks weapon types and hints', () => {
     expect(unlockedTypes(1)).toEqual(['dagger', 'sword']);
-    expect(unlockedTypes(3)).toEqual(['dagger', 'sword', 'axe', 'spear']);
-    expect(unlockedTypes(5)).toHaveLength(6);
+    expect(unlockedTypes(3)).toEqual(['dagger', 'sword', 'axe', 'spear', 'twin']);
+    expect(unlockedTypes(5)).toHaveLength(9);
     expect([pairHints(2), pairHints(3)]).toEqual([false, true]);
   });
 });
@@ -35,11 +35,11 @@ describe('unlocksBetween', () => {
 
   it('lists what one level opens', () => {
     expect(names(1, 2)).toEqual(['axe', 'alchemy']);
-    expect(names(3, 4)).toEqual(['hammer']);
+    expect(names(3, 4)).toEqual(['hammer', 'great']);
   });
 
   it('lists every level of a jump, lowest first, and nothing past the last', () => {
-    expect(names(1, 5)).toEqual(['axe', 'alchemy', 'spear', 'pairs', 'wishes', 'hammer', 'bow', 'mercy']);
+    expect(names(1, 5)).toEqual(['axe', 'alchemy', 'spear', 'twin', 'pairs', 'wishes', 'hammer', 'great', 'bow', 'halberd', 'mercy']);
     expect(names(5, 6)).toEqual([]);
   });
 });

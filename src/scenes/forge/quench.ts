@@ -13,8 +13,10 @@ import { LAYER } from './stage';
 
 const STEAM = 0xe9e6ee;
 const TURNED = 0x38ecff;
+/** Soft knocks evenly spaced along the needle's run; the next one would be the moment itself. */
+const TICKS = 4;
 
-/** The blade goes into the water. The steam turns: pull it out at that moment. */
+/** The blade goes into the water. The needle runs in, the steam turns as it reaches the gold: pull it out then. */
 export class Quench implements Step {
   changed = false;
   ready = false;
@@ -23,6 +25,7 @@ export class Quench implements Step {
   private over = false;
   private lifted = false;
   private puffIn = 0;
+  private ticks = 0;
   private back: Phaser.GameObjects.Graphics;
   private front: Phaser.GameObjects.Graphics;
   private water: Phaser.GameObjects.Image;
@@ -77,7 +80,8 @@ export class Quench implements Step {
       },
     });
     game.after(440, () => {
-      this.gauge = new QuenchGauge(game, x, rim + 190, this.tub);
+      // on a short screen it stands clear of the goddess's line below
+      this.gauge = new QuenchGauge(game, width / 2, Math.min(rim + 196, height - 308), this.tub, stage.fx.calm);
       this.dipIn();
     });
     if (game.tutorial) this.hint = goddessHint(game, height - 110, t('tut.quench'));
@@ -153,7 +157,7 @@ export class Quench implements Step {
     });
   }
 
-  /** The steam starts, and will turn at some moment. */
+  /** The steam starts; after a wait the needle sets out, and at its end the steam turns. */
   private arm(): void {
     sfx('quench');
     this.ready = true;
@@ -162,7 +166,9 @@ export class Quench implements Step {
     this.gauge?.show(null);
     this.water.setTint(0x7fd0f0).setAlpha(0.6);
     this.from = this.game.clock;
-    this.changeAt = this.game.clock + Phaser.Math.Between(FORGE.quenchChangeMinMs, FORGE.quenchChangeMaxMs);
+    this.changeAt = this.game.clock + Phaser.Math.Between(FORGE.quenchChangeMinMs, FORGE.quenchChangeMaxMs) + FORGE.quenchRunMs;
+    this.ticks = 0;
+    this.puffIn = 0;
     this.game.tell(t('mini.quench.help'));
   }
 
@@ -186,12 +192,23 @@ export class Quench implements Step {
     if (!this.over && this.lifted) this.hold();
     if (!this.ready || this.over) return;
     stage.metal.temp = Math.max(0.3, stage.metal.temp - dt / 9000);
-    stage.hero.tremble = 1.6;
+    // how far the needle has run, 0-1; below 0 it has not set out
+    const run = (game.clock - this.changeAt) / FORGE.quenchRunMs + 1;
+    const k = this.changed ? 1 : Phaser.Math.Clamp(run, 0, 1);
+    stage.hero.tremble = 1.6 + k;
     this.puffIn -= dt;
     if (this.puffIn <= 0) {
-      this.puffIn = 75;
-      const n = this.changed ? 3 : 2;
-      stage.fx.puffs(this.x + (Math.random() - 0.5) * 380, this.rim - 4, n, this.changed ? TURNED : STEAM, { width: 70, up: this.changed ? 620 : 380, out: 70, size: this.changed ? 1.5 : 1.25, life: 900, alpha: 0.8 });
+      // the steam thickens as the moment comes
+      this.puffIn = 75 - 45 * k;
+      const n = this.changed || k > 0.66 ? 3 : 2;
+      stage.fx.puffs(this.x + (Math.random() - 0.5) * 380, this.rim - 4, n, this.changed ? TURNED : STEAM, {
+        width: 70, up: this.changed ? 620 : 380 + 200 * k, out: 70, size: this.changed ? 1.5 : 1.25 + 0.45 * k, life: 900, alpha: 0.8,
+      });
+    }
+    if (!this.changed && run >= 0 && this.ticks < TICKS && run >= this.ticks / TICKS) {
+      if (!this.ticks) game.tell(t('mini.quench.run'));
+      sfx('tap', 0, 0.45 + 0.18 * this.ticks);
+      this.ticks++;
     }
     if (!this.changed && game.clock >= this.changeAt) {
       this.changed = true;
@@ -203,8 +220,8 @@ export class Quench implements Step {
       stage.fx.puffs(this.x, this.rim - 10, 22, TURNED, { width: 270, out: 260, up: 760, size: 1.9, life: 900 });
       stage.fx.shake(5);
     }
+    if (this.changed || run >= 0) this.gauge?.show(game.clock - this.changeAt);
     if (!this.changed) return;
-    this.gauge?.show(game.clock - this.changeAt);
     const { zero } = quenchWindow(this.tub);
     if (game.clock > this.changeAt + zero + FORGE.quenchLateMs) this.pull(zero);
   }
@@ -219,7 +236,7 @@ export class Quench implements Step {
     this.hint?.destroy();
     this.hint = null;
     // the needle stops where it was pulled
-    this.gauge?.show(offset < 0 ? null : offset);
+    this.gauge?.show(offset < -FORGE.quenchRunMs ? null : offset);
     const score = quenchScore(offset, this.tub);
     const perfect = Math.abs(offset) <= quenchWindow(this.tub).perfect;
     const good = score >= FORGE.quenchMaxScore / 2;

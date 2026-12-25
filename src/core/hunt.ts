@@ -1,22 +1,31 @@
 /**
  * The fight of a hunt, as rules only: the screen draws `HuntRun` and the events, the tests and the bot play the same
  * thing. Everything lies on flat ground, `x` across and `y` down; the screen shows `y` shortened by HUNT.tilt.
+ * A floor is one run: a map of rooms (huntMap.ts), each with a sleeping pack, and the lair, sealed until enough packs
+ * are cleared. Walking into it stops everything (`meet`) until the screen calls beginLair.
  * `step` changes the run in place: at 60 steps a second there is nothing left over to clear up.
  */
 import { EXPEDITION, HUNT, SHOP, SUPPLIES } from './config';
 import { BASE_MATERIALS, HUNTS, dungeon } from './data';
 import { BEATS, rollTier } from './expedition';
+import { type HuntMap, free, inside, keepOn, makeMap, route, sees, way } from './huntMap';
 import { pick } from './rng';
 import type { Dungeon, HuntFloor, HuntMob, HuntMove, HuntPlace, Rng, Supply, Weapon } from './types';
 
 export const STEP = 1 / 60;
-const TILT = HUNT.tilt;
 
 export type MobId = 'a' | 'b' | 'boss';
 export interface Mob {
-  id: number; is: MobId; kind: HuntMob; hp: number; max: number;
-  /** The strong one of its floor. */
-  elite?: boolean;
+  id: number;
+  /** 'boss' is the master of the lair: the boss, or the miniboss (`elite`). */
+  is: MobId; kind: HuntMob; hp: number; max: number;
+  pack: number; elite?: boolean; champion?: boolean;
+  /** Asleep it strays about its home and harms nobody. */
+  awake: boolean; homeX: number; homeY: number;
+  /** Whether it sees him, and where it walks when it does not. */
+  sight: boolean; goX: number; goY: number;
+  /** Seconds left of what his weapon's element does to it; `tick` counts to the next harm. */
+  burn: number; poison: number; slow: number; tick: number;
   x: number; y: number; kx: number; ky: number;
   /** wind: the warning before `move`; act: the charge, swoop or jump itself. */
   state: 'walk' | 'wind' | 'act' | 'rest'; t: number; of: number; move: HuntMove | null; last: number;
@@ -35,18 +44,28 @@ export interface Mark {
 export interface Shot { id: number; mine: boolean; x: number; y: number; vx: number; vy: number; size: number; dmg: number; left: number; hits: number[]; crit: boolean;
   /** A boss's shot does no harm until it has flown this far, so that he may stand close. */
   safe?: number }
-export interface Drop { id: number; item: string; x: number; y: number; t: number; pulled: boolean }
+export interface Drop { id: number; pack: number; item: string; x: number; y: number; t: number; pulled: boolean }
+
+/** The monsters of one room. `hidden` is the loot still inside them, `loot` all of it; `hold`: seconds it will not give up. */
+export interface Pack { id: number; room: number; lair: boolean; champion: boolean; awake: boolean; cleared: boolean; left: number; hidden: string[]; loot: string[]; hold: number }
+/** The stick, on the ground, at most 1 long. */
+export interface Input { dx: number; dy: number; roll?: boolean }
 
 export type HuntEvent =
   | { type: 'swing'; aim: number; seconds: number }
   | { type: 'blow'; aim: number; x: number; y: number; hits: number }
-  | { type: 'hit'; id: number; x: number; y: number; amount: number; crit: boolean; edge: -1 | 0 | 1; aim: number; dead: boolean }
+  | { type: 'hit'; id: number; x: number; y: number; amount: number; crit: boolean; edge: -1 | 0 | 1; aim: number; dead: boolean; by?: 'burn' | 'poison' }
   | { type: 'hurt'; x: number; y: number; amount: number }
-  | { type: 'heal'; x: number; y: number; amount: number }
+  | { type: 'heal'; x: number; y: number; amount: number; by: 'potion' | 'holy' | 'pack' }
   | { type: 'warn'; id: number; kind: HuntMove['kind'] }
   | { type: 'act'; id: number; kind: HuntMove['kind'] }
   | { type: 'blast'; mark: Mark }
-  | { type: 'spawn'; id: number }
+  | { type: 'wake'; pack: number }
+  /** `n`: packs cleared on this floor; `loot`: all that is his now, to be saved at once. */
+  | { type: 'pack'; pack: number; n: number; last: boolean; loot: string[] }
+  | { type: 'unseal' }
+  | { type: 'meet'; id: number }
+  | { type: 'roll'; dx: number; dy: number }
   | { type: 'drop'; drop: Drop }
   | { type: 'pick'; item: string; x: number; y: number }
   | { type: 'rage'; id: number }
@@ -58,8 +77,10 @@ export interface HuntRun {
   place: HuntPlace; dungeon: Dungeon; weapon: Weapon;
   /** What one blow of dmg 1 takes from a monster, element included; edge: 1 the element wins, -1 it loses. */
   power: number; edge: -1 | 0 | 1; luck: number;
-  ground: { y: number; left: number; right: number }[];
-  hero: { x: number; y: number; hp: number; safe: number; face: number; aim: number; moving: boolean; vx: number; vy: number };
+  map: HuntMap; packs: Pack[];
+  hero: { x: number; y: number; hp: number; safe: number; face: number; aim: number; moving: boolean; vx: number; vy: number;
+    /** t > 0 while rolling; `cool` seconds until the next. */
+    roll: { t: number; cool: number; dx: number; dy: number } };
   /** The blow he is in the middle of; `t` counts up to `every`. */
   swing: { on: boolean; t: number; landed: boolean; target: number };
   /** What he carries, and whether the potion is still full. */
@@ -68,11 +89,14 @@ export interface HuntRun {
   floor: number; prize: boolean;
   /** The level of his bag, and the pieces it adds on this floor. */
   bag: number; extra: number;
-  wave: number; phase: 'idle' | 'fight' | 'down' | 'clear' | 'beaten';
+  /** Packs cleared, and how many open the lair. `locked`: he fights in the lair, and neither he nor its pack can leave. */
+  cleared: number; need: number; sealed: boolean; locked: boolean;
+  /** The rooms he has been in. */
+  seen: boolean[];
+  phase: 'idle' | 'fight' | 'meet' | 'down' | 'clear' | 'beaten';
   mobs: Mob[]; marks: Mark[]; shots: Shot[]; drops: Drop[];
-  groups: [a: number, b: number][]; groupIn: number;
-  /** Loot still inside the monsters of this wave, and what he has picked up in it. */
-  hidden: string[]; toSpawn: number; picked: string[];
+  /** What he has picked up from packs not cleared yet. */
+  picked: string[];
   t: number; phaseT: number; nextId: number;
   events: HuntEvent[];
 }
@@ -83,213 +107,292 @@ export const turn = (a: number, b: number): number => {
   return d > PI ? d - 2 * PI : d < -PI ? d + 2 * PI : d;
 };
 
-/**
- * The open ground for a screen of 720 x `height`: the picture (9:16) covers the screen, so a tall phone cuts its sides.
- */
-export function groundOf(place: HuntPlace, height: number): HuntRun['ground'] {
-  const wide = max(720, (height * 9) / 16);
-  const tall = (wide * 16) / 9;
-  return place.ground.map(([y, left, right]) => ({
-    y: (height / 2 + (y - 0.5) * tall) / TILT,
-    left: max(46, 360 + (left - 0.5) * wide),
-    right: min(674, 360 + (right - 0.5) * wide),
-  }));
-}
-
-export function createRun(dungeonId: string, weapon: Weapon, height: number, supplies: readonly Supply[] = [], floor = 1, bag = 1): HuntRun {
-  const place = HUNTS[dungeonId];
+export function createRun(dungeonId: string, weapon: Weapon, supplies: readonly Supply[] = [], floor = 1, bag = 1): HuntRun {
   const d = dungeon(dungeonId);
   const edge = !weapon.element ? 0 : BEATS[weapon.element] === d.element ? 1 : BEATS[d.element] === weapon.element ? -1 : 0;
-  const ground = groundOf(place, height);
-  const top = (height * HUNT.top) / TILT;
-  const bottom = (height * HUNT.bottom) / TILT;
-  // cut the ground to where he may stand
-  const at = (y: number) => ({ y, ...span(ground, y) });
   return {
-    place, dungeon: d, weapon, edge, supplies, potion: supplies.includes('potion'), floor, prize: true, bag, extra: 0,
+    place: HUNTS[dungeonId], dungeon: d, weapon, edge, supplies, potion: supplies.includes('potion'), floor, prize: true, bag, extra: 0,
     power: weapon.stats.power * (edge > 0 ? EXPEDITION.elementWin : edge < 0 ? EXPEDITION.elementLose : 1),
     luck: weapon.stats.beauty / (weapon.stats.beauty + HUNT.luckBeauty),
-    ground: [at(top), ...ground.filter(g => g.y > top && g.y < bottom), at(bottom)],
-    hero: { x: 360, y: top + (bottom - top) * 0.72, hp: HUNT.life, safe: 0, face: 1, aim: 0, moving: false, vx: 0, vy: 0 },
+    map: { w: HUNT.map.w, h: HUNT.map.h, rooms: [], halls: [], start: 0, lair: 0 }, packs: [],
+    hero: { x: 0, y: 0, hp: HUNT.life, safe: 0, face: 1, aim: 0, moving: false, vx: 0, vy: 0, roll: { t: 0, cool: 0, dx: 0, dy: 0 } },
     swing: { on: false, t: 0, landed: false, target: 0 },
-    wave: 0, phase: 'idle', mobs: [], marks: [], shots: [], drops: [], groups: [], groupIn: 0,
-    hidden: [], toSpawn: 0, picked: [], t: 0, phaseT: 0, nextId: 1, events: [],
+    cleared: 0, need: 0, sealed: true, locked: false, seen: [], phase: 'idle', mobs: [], marks: [], shots: [], drops: [],
+    picked: [], t: 0, phaseT: 0, nextId: 1, events: [],
   };
 }
 
-function span(ground: HuntRun['ground'], y: number): { left: number; right: number } {
-  let i = 1;
-  while (i < ground.length - 1 && ground[i].y < y) i++;
-  const [a, b] = [ground[i - 1], ground[i]];
-  const k = min(1, max(0, (y - a.y) / (b.y - a.y)));
-  return { left: a.left + (b.left - a.left) * k, right: a.right + (b.right - a.right) * k };
-}
-
-/** Keeps something on the open ground; `room` is how far from its edge. */
-function keepIn(run: HuntRun, o: { x: number; y: number }, room: number): void {
-  const g = run.ground;
-  o.y = min(g[g.length - 1].y, max(g[0].y, o.y));
-  let i = 1;
-  while (i < g.length - 1 && g[i].y < o.y) i++;
-  const k = (o.y - g[i - 1].y) / (g[i].y - g[i - 1].y || 1);
-  const left = g[i - 1].left + (g[i].left - g[i - 1].left) * k + room;
-  const right = g[i - 1].right + (g[i].right - g[i - 1].right) * k - room;
-  o.x = left > right ? (left + right) / 2 : min(right, max(left, o.x));
-}
-
-/** A monster keeps to the ground too; a boss is tall, and stays far enough down for its head to be seen. */
-function keepMob(run: HuntRun, m: Mob, o: { x: number; y: number }): void {
-  if (m.is === 'boss') o.y = max(o.y, (run.ground[0].y * HUNT.bossTop) / HUNT.top);
-  keepIn(run, o, m.is === 'boss' ? 95 : 10);
-}
-
 export const floorOf = (run: HuntRun): HuntFloor => HUNT.floors[run.floor - 1];
-const bossWave = (run: HuntRun, wave: number): boolean => !!floorOf(run).boss && wave > floorOf(run).waves.length;
-export const onBoss = (run: HuntRun): boolean => bossWave(run, run.wave);
+/** Whether he faces the boss or the miniboss. */
+export const onBoss = (run: HuntRun): boolean => (run.locked || run.phase === 'meet') && (!!floorOf(run).boss || !!floorOf(run).elite);
 
-/** Goes down to another floor: the ground is empty again, and a short rest gives some life back. */
-export function toFloor(run: HuntRun, floor: number): void {
-  run.hero.hp = min(HUNT.life, run.hero.hp + HUNT.floorHeal);
+/** Keeps something on the walkable ground: `lair` in the lair, otherwise out of it. */
+function keep(run: HuntRun, o: { x: number; y: number }, body: number, lair: boolean): void {
+  keepOn(run.map, o, body);
+  const l = run.map.rooms[run.map.lair];
+  const d = hypot(o.x - l.x, o.y - l.y) || 1;
+  const r = lair ? min(d, l.r - body) : max(d, l.r + HUNT.wall);
+  if (r === d) return;
+  o.x = l.x + ((o.x - l.x) / d) * r;
+  o.y = l.y + ((o.y - l.y) / d) * r;
+  // out of the lair there is only its hall
+  if (!lair) keepOn(run.map, o, body);
+}
+const wallOf = (m: Mob): number => (m.is === 'boss' ? m.kind.body : min(m.kind.body, 40));
+const keepMob = (run: HuntRun, m: Mob, o: { x: number; y: number }): void => keep(run, o, wallOf(m), run.packs[m.pack].lair);
+/** In the lair he fights only its pack, and outside never that one. */
+const open = (run: HuntRun, m: Mob): boolean => run.locked === run.packs[m.pack].lair;
+
+/** Makes the floor and all that is on it, and sets him at its start. A short rest gives some life back after a floor. */
+export function startFloor(run: HuntRun, floor: number, rng: Rng): void {
+  const h = run.hero;
+  if (run.phase === 'clear') h.hp = min(HUNT.life, h.hp + HUNT.floorHeal);
   run.floor = floor;
-  run.wave = 0;
-  run.phase = 'idle';
-  run.mobs.length = run.marks.length = run.shots.length = run.drops.length = 0;
-  run.groups = [];
-  run.hidden = [];
-  run.picked = [];
-}
-
-/** How many pieces a wave of this floor gives: the floor's share of the dungeon's, the later waves taking what is over. */
-export function waveLoot(run: HuntRun, wave: number): number {
+  run.map = makeMap(rng, floor);
+  run.phase = 'fight';
+  run.phaseT = 0;
+  run.cleared = 0;
+  run.sealed = true;
+  run.locked = false;
+  run.events.length = run.mobs.length = run.marks.length = run.shots.length = run.drops.length = run.picked.length = 0;
+  run.swing.on = false;
+  const { rooms, start } = run.map;
+  run.seen = rooms.map(r => r.id === start);
+  Object.assign(h, { x: rooms[start].x, y: rooms[start].y, vx: 0, vy: 0, moving: false, safe: 0, roll: { t: 0, cool: 0, dx: 0, dy: 0 } });
+  // what the bag adds, once a floor; at level 1 nothing is rolled
+  const more = Math.round(run.place.loot * floorOf(run).loot) * SHOP.bagPerLevel * (run.bag - 1);
+  run.extra = more > 0 ? Math.floor(more) + (rng.next() < more - Math.floor(more) ? 1 : 0) : 0;
   const f = floorOf(run);
-  const waves = f.waves.length + (f.boss ? 1 : 0);
-  const total = Math.round(run.place.loot * f.loot) + run.extra;
-  return Math.floor(total / waves) + (wave > waves - (total % waves) ? 1 : 0);
+  run.packs = rooms.filter(r => r.kind !== 'start').map((r, id) => {
+    const lair = r.kind === 'lair';
+    return { id, room: r.id, lair, champion: r.kind === 'side' || (lair && !f.boss && !f.elite), awake: false, cleared: false, left: 0, hidden: [], loot: [], hold: 0 };
+  });
+  run.need = Math.ceil((run.packs.length - 1) * HUNT.need);
+  const counts = lootCounts(run);
+  for (const p of run.packs) {
+    p.loot = rollLoot(run, p, counts[p.id], rng);
+    p.hidden = p.loot.slice();
+    fill(run, p, rng);
+  }
 }
 
-/** The loot of a wave: fixed in number, and better the deeper, the further in and the more beautiful the weapon. */
-export function rollWaveLoot(run: HuntRun, wave: number, rng: Rng): string[] {
+/** The screen calls this when the cutscene is over: the fight in the lair begins. */
+export function beginLair(run: HuntRun): void {
+  if (run.phase !== 'meet') return;
+  run.phase = 'fight';
+  run.locked = true;
+  const p = run.packs.find(x => x.lair)!;
+  p.awake = true;
+  run.mobs.filter(m => m.pack === p.id).forEach((m, i) => {
+    m.awake = true;
+    m.cool = HUNT.firstWait + i * 0.3;
+  });
+}
+
+/** How many pieces each pack of this floor holds: the floor's share of the dungeon's, most of it beside the way and in the lair. */
+export function lootCounts(run: HuntRun): number[] {
+  const total = Math.round(run.place.loot * floorOf(run).loot) + run.extra;
+  const weights = run.packs.map(p => HUNT.lootWeight[run.map.rooms[p.room].kind as keyof typeof HUNT.lootWeight]);
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const counts = weights.map(w => Math.floor((total * w) / sum));
+  // what is over goes where the most is missing, to the lair first
+  const missing = run.packs.map(p => ({ p, by: (total * weights[p.id]) / sum - counts[p.id] + (p.lair ? 1 : 0) }));
+  missing.sort((a, b) => b.by - a.by);
+  for (let i = 0, left = total - counts.reduce((a, b) => a + b, 0); i < left; i++) counts[missing[i % missing.length].p.id]++;
+  return counts;
+}
+
+/** The loot of a pack: better the deeper, the further in and the more beautiful the weapon. */
+export function rollLoot(run: HuntRun, pack: Pack, n: number, rng: Rng): string[] {
   const d = run.dungeon;
-  const luck = min(HUNT.luckMax, run.luck + HUNT.luckPerFloor * (run.floor - 1) + HUNT.luckPerWave * (wave - 1));
+  const rooms = route(run.map, run.map.start, pack.room).length - 2;
+  const luck = min(HUNT.luckMax, run.luck + HUNT.luckPerFloor * (run.floor - 1) + HUNT.luckPerRoom * rooms);
   const of = (tier: number) => pick(BASE_MATERIALS.filter(m => m.tier === tier), rng).id;
-  const loot = Array.from({ length: waveLoot(run, wave) }, () => {
+  const loot = Array.from({ length: n }, () => {
     let tier = rollTier(d, rng);
     if (rng.next() < luck) tier = max(tier, rollTier(d, rng));
     // the lucky charm
     if (run.supplies.includes('charm')) for (let i = 0; i < SUPPLIES.charmRolls; i++) tier = max(tier, rollTier(d, rng));
     return of(tier);
   });
-  if (run.prize && bossWave(run, wave)) loot[0] = of(max(...d.drops.map(([tier]) => tier)));
+  if (run.prize && pack.lair && floorOf(run).boss && n) loot[0] = of(max(...d.drops.map(([tier]) => tier)));
   return loot;
 }
 
-export function startWave(run: HuntRun, wave: number, rng: Rng): void {
-  run.wave = wave;
-  run.phase = 'fight';
-  run.phaseT = 0;
-  if (wave > 1) run.hero.hp = min(HUNT.life, run.hero.hp + HUNT.heal);
-  run.events.length = run.mobs.length = run.marks.length = run.shots.length = run.drops.length = 0;
-  run.picked = [];
-  // the bag is worked out once a floor; at level 1 nothing is rolled
-  if (wave === 1) {
-    const more = Math.round(run.place.loot * floorOf(run).loot) * SHOP.bagPerLevel * (run.bag - 1);
-    run.extra = more > 0 ? Math.floor(more) + (rng.next() < more - Math.floor(more) ? 1 : 0) : 0;
-  }
-  run.hidden = rollWaveLoot(run, wave, rng);
-  run.swing.on = false;
-  const f = floorOf(run);
-  if (bossWave(run, wave)) {
-    run.groups = [];
-    run.toSpawn = 1;
-    addMob(run, 'boss', rng);
-  } else {
-    run.groups = f.waves[wave - 1].slice();
-    const elite = wave === f.waves.length ? f.elite : undefined;
-    run.toSpawn = run.groups.reduce((sum, [a, b]) => sum + a + b, elite ? 1 : 0);
-    nextGroup(run, rng);
-    if (elite) addMob(run, elite, rng, true);
-  }
-}
-
-function nextGroup(run: HuntRun, rng: Rng): void {
-  const [a, b] = run.groups.shift()!;
-  for (let i = 0; i < a; i++) addMob(run, 'a', rng);
-  for (let i = 0; i < b; i++) addMob(run, 'b', rng);
-  run.groupIn = HUNT.groupGap;
-}
-
 /** The monster as it is on this floor. */
-function kindOf(run: HuntRun, is: MobId, elite: boolean): HuntMob {
+function kindOf(run: HuntRun, is: MobId, strong: 'elite' | 'champion' | null): HuntMob {
   const base = run.place[is];
   const f = floorOf(run);
-  const e = elite ? HUNT.elite : { hp: 1, body: 1, dmg: 1, speed: 1 };
-  const dmg = f.dmg * e.dmg;
+  const e = strong ? HUNT[strong] : { hp: 1, body: 1, dmg: 1, speed: 1 };
+  const { mini } = run.place;
+  const times = strong === 'elite' ? mini.times : 1;
+  const dmg = f.dmg * e.dmg * times;
   const speed = f.speed * e.speed;
+  const moves = strong === 'elite' ? [...run.place[f.elite!].moves, base.moves[mini.move]] : base.moves;
   return {
     ...base,
-    hp: base.hp * f.hp * e.hp, body: base.body * e.body, speed: base.speed * speed,
-    moves: base.moves.map(m => ({ ...m, dmg: Math.round(m.dmg * dmg), rest: m.rest / speed })),
+    hp: base.hp * f.hp * e.hp * times, body: base.body * e.body, speed: base.speed * speed,
+    moves: moves.map(m => ({ ...m, dmg: Math.round(m.dmg * dmg), rest: m.rest / speed })),
   };
 }
 
-function addMob(run: HuntRun, is: MobId, rng: Rng, elite = false): void {
-  const kind = kindOf(run, is, elite);
-  const g = run.ground;
-  const [top, bottom] = [g[0].y, g[g.length - 1].y];
-  const spot = { x: 360, y: top + (bottom - top) * 0.2 };
-  if (is !== 'boss') {
-    // anywhere open that is not on top of him: the furthest of a few tries
-    let best = -1;
-    for (let i = 0; i < 6; i++) {
-      const p = { x: 60 + rng.next() * 600, y: top + (bottom - top) * rng.next() * (kind.rooted ? 0.8 : 0.62) };
-      keepIn(run, p, kind.body);
-      let near = min(330, hypot(p.x - run.hero.x, p.y - run.hero.y));
-      for (const m of run.mobs) near = min(near, hypot(p.x - m.x, p.y - m.y) * 1.6);
-      if (near > best) [best, spot.x, spot.y] = [near, p.x, p.y];
+/** Puts the monsters of a pack into its room, standing apart. */
+function fill(run: HuntRun, p: Pack, rng: Rng): void {
+  const f = floorOf(run);
+  const room = run.map.rooms[p.room];
+  if (p.lair && (f.boss || f.elite)) {
+    addMob(run, p, 'boss', room.x, room.y - room.r * 0.25, rng);
+    return;
+  }
+  const n = f.pack[0] + Math.floor(rng.next() * (f.pack[1] - f.pack[0] + 1));
+  const turned = rng.next() * 2 * PI;
+  for (let i = 0; i < n; i++) {
+    // the champion in the middle, the others in a ring around it
+    const middle = p.champion && i === 0;
+    const a = turned + ((i + rng.next() * 0.4) / (p.champion ? n - 1 : n)) * 2 * PI;
+    const far = middle ? 0 : room.r * (0.45 + rng.next() * 0.25);
+    addMob(run, p, middle || rng.next() < f.b ? 'b' : 'a', room.x + cos(a) * far, room.y + sin(a) * far, rng, middle);
+  }
+}
+
+function addMob(run: HuntRun, p: Pack, is: MobId, x: number, y: number, rng: Rng, champion = false): void {
+  const elite = is === 'boss' && !floorOf(run).boss;
+  const kind = kindOf(run, is, elite ? 'elite' : champion ? 'champion' : null);
+  const hp = kind.hp * run.dungeon.power;
+  const m: Mob = {
+    id: run.nextId++, is, kind, hp, max: hp, pack: p.id, elite, champion, x, y, kx: 0, ky: 0,
+    awake: false, homeX: x, homeY: y, sight: false, goX: x, goY: y, burn: 0, poison: 0, slow: 0, tick: 0,
+    state: 'walk', t: 0, of: 0, move: null, last: -1, cool: rng.next() * 3,
+    aim: 0, fromX: 0, fromY: 0, midX: 0, midY: 0, toX: 0, toY: 0, face: rng.next() < 0.5 ? -1 : 1, angry: false, moving: false,
+  };
+  keepMob(run, m, m);
+  [m.homeX, m.homeY] = [m.x, m.y];
+  run.mobs.push(m);
+  p.left++;
+}
+
+function wake(run: HuntRun, p: Pack, rng: Rng): void {
+  p.hold = HUNT.holdSeconds;
+  if (p.awake || p.cleared) return;
+  p.awake = true;
+  for (const m of run.mobs) if (m.pack === p.id) {
+    m.awake = true;
+    m.sight = false;
+    [m.goX, m.goY] = [m.x, m.y];
+    m.cool = HUNT.firstWait + rng.next() * 1.6;
+  }
+  run.events.push({ type: 'wake', pack: p.id });
+}
+
+/** It gives up and walks home. */
+function sleep(run: HuntRun, p: Pack): void {
+  p.awake = false;
+  for (const m of run.mobs) if (m.pack === p.id) {
+    dropMarks(run, m.id);
+    Object.assign(m, { awake: false, state: 'walk', t: 0, cool: 0, sight: false, goX: m.homeX, goY: m.homeY });
+  }
+}
+
+/** The number of the step, for what need not be looked at every time. */
+const tickOf = (run: HuntRun): number => Math.round(run.t / STEP);
+
+function runPacks(run: HuntRun, rng: Rng): void {
+  if (run.locked) return;
+  const h = run.hero;
+  for (const p of run.packs) {
+    if (p.lair || p.cleared) continue;
+    const room = run.map.rooms[p.room];
+    const far = hypot(room.x - h.x, room.y - h.y);
+    if (p.awake) {
+      p.hold -= STEP;
+      if (far > HUNT.homeAt && p.hold <= 0) sleep(run, p);
+    } else if (far < HUNT.homeAt * 0.9 && (tickOf(run) + p.id) % 6 === 0) {
+      if (run.mobs.some(m => m.pack === p.id && hypot(m.x - h.x, m.y - h.y) < HUNT.wakeAt && sees(run.map, m, h))) wake(run, p, rng);
     }
   }
-  const hp = kind.hp * run.dungeon.power;
-  const mob: Mob = {
-    id: run.nextId++, is, kind, hp, max: hp, elite, x: spot.x, y: spot.y, kx: 0, ky: 0,
-    state: 'walk', t: 0, of: 0, move: null, last: -1, cool: HUNT.firstWait + rng.next() * (is === 'boss' ? 0.4 : 1.6),
-    aim: 0, fromX: 0, fromY: 0, midX: 0, midY: 0, toX: 0, toY: 0, face: spot.x > run.hero.x ? -1 : 1, angry: false, moving: false,
-  };
-  run.mobs.push(mob);
-  run.toSpawn--;
-  run.events.push({ type: 'spawn', id: mob.id });
 }
 
-/** Moves the fight on by one step. `input` is the stick, on the ground, at most 1 long. The events are of this step only. */
-export function step(run: HuntRun, input: { dx: number; dy: number }, rng: Rng): HuntEvent[] {
+/** The last of a pack has fallen: its loot is his, wherever it lies. */
+function finish(run: HuntRun, p: Pack): void {
+  p.cleared = true;
+  p.awake = false;
+  run.cleared++;
+  const loot = p.loot.slice();
+  const lying = run.drops.filter(d => d.pack === p.id).map(d => d.item);
+  for (const item of loot) {
+    const at = lying.indexOf(item);
+    if (at >= 0) lying.splice(at, 1);
+    else run.picked.splice(run.picked.indexOf(item), 1);
+  }
+  // nothing he has picked up is lost with the floor done
+  if (p.lair) loot.push(...run.picked.splice(0));
+  run.events.push({ type: 'pack', pack: p.id, n: run.cleared, last: p.lair, loot });
+  if (p.lair) {
+    run.phase = 'down';
+    run.phaseT = 0;
+    run.marks.length = 0;
+    run.shots = run.shots.filter(s => s.mine);
+    run.drops = run.drops.filter(d => run.packs[d.pack].cleared);
+    run.events.push({ type: 'down' });
+    return;
+  }
+  for (const d of run.drops) if (d.pack === p.id) d.pulled = true;
+  heal(run, HUNT.heal, 'pack');
+  if (run.sealed && run.cleared >= run.need) {
+    run.sealed = false;
+    run.events.push({ type: 'unseal' });
+  }
+}
+
+function heal(run: HuntRun, most: number, by: 'potion' | 'holy' | 'pack'): void {
+  const h = run.hero;
+  const amount = min(HUNT.life - h.hp, most);
+  if (amount <= 0) return;
+  h.hp += amount;
+  run.events.push({ type: 'heal', x: h.x, y: h.y, amount, by });
+}
+
+/** He has walked into the open lair. */
+function meet(run: HuntRun): void {
+  for (const p of run.packs) if (p.awake) sleep(run, p);
+  run.marks.length = run.shots.length = 0;
+  run.swing.on = false;
+  run.hero.moving = false;
+  run.hero.roll.t = 0;
+  run.phase = 'meet';
+  const lair = run.mobs.filter(m => run.packs[m.pack].lair);
+  run.events.push({ type: 'meet', id: (lair.find(m => m.is === 'boss' || m.champion) ?? lair[0]).id });
+}
+
+/** Moves the fight on by one step. The events are of this step only. */
+export function step(run: HuntRun, input: Input, rng: Rng): HuntEvent[] {
   run.events.length = 0;
   if (run.phase !== 'fight' && run.phase !== 'down') return run.events;
   run.t += STEP;
   run.phaseT += STEP;
+  const h = run.hero;
   walk(run, input);
   if (run.phase === 'fight') {
+    runPacks(run, rng);
     strike(run, rng);
-    for (let i = run.mobs.length - 1; i >= 0; i--) moveMob(run, run.mobs[i], rng);
-    apart(run);
+    suffer(run, rng);
+    const near = run.mobs.filter(m => m.awake || hypot(m.x - h.x, m.y - h.y) < HUNT.stirAt);
+    for (const m of near) moveMob(run, m, rng);
+    apart(run, near);
     runMarks(run);
   }
   runShots(run, rng);
   runDrops(run);
 
-  if (run.hero.hp <= 0) {
+  if (h.hp <= 0) {
     run.phase = 'beaten';
     run.events.push({ type: 'beaten' });
   } else if (run.phase === 'fight') {
-    run.groupIn -= STEP;
-    if (run.groups.length && (!run.mobs.length || run.groupIn <= 0)) nextGroup(run, rng);
-    if (!run.mobs.length && !run.groups.length) {
-      run.phase = 'down';
-      run.phaseT = 0;
-      run.marks.length = 0;
-      run.shots = run.shots.filter(s => s.mine);
-      run.events.push({ type: 'down' });
-    }
-  } else if (run.phase === 'down') {
-    // the last pieces fly to him before the wave counts as cleared
+    for (const p of run.packs) if (!p.left && !p.cleared) finish(run, p);
+    const l = run.map.rooms[run.map.lair];
+    if (!run.sealed && !run.locked && hypot(h.x - l.x, h.y - l.y) < l.r - HUNT.meetIn) meet(run);
+  } else {
+    // the last pieces fly to him before the floor counts as cleared
     for (const d of run.drops) if (run.phaseT > 0.35) d.pulled = true;
     if (!run.drops.length && run.phaseT >= HUNT.clearSeconds) {
       run.phase = 'clear';
@@ -299,22 +402,40 @@ export function step(run: HuntRun, input: { dx: number; dy: number }, rng: Rng):
   return run.events;
 }
 
-function walk(run: HuntRun, input: { dx: number; dy: number }): void {
+function walk(run: HuntRun, input: Input): void {
   const h = run.hero;
+  const { roll } = h;
   h.safe = max(0, h.safe - STEP);
+  roll.cool = max(0, roll.cool - STEP);
   const long = hypot(input.dx, input.dy);
-  const k = long > 1 ? 1 / long : 1;
-  const speed = HUNT.speed * (run.swing.on && !run.swing.landed ? HUNT.swingSpeed : 1);
   const [x, y] = [h.x, h.y];
   h.moving = long > 0.12;
-  if (h.moving) {
-    h.x += input.dx * k * speed * STEP;
-    h.y += input.dy * k * speed * STEP;
+  if (input.roll && roll.cool <= 0 && roll.t <= 0 && run.phase === 'fight') {
+    roll.t = HUNT.roll.seconds;
+    roll.cool = HUNT.roll.every;
+    // where the stick points, or the way he looks
+    [roll.dx, roll.dy] = h.moving ? [input.dx / long, input.dy / long] : [h.face, 0];
+    if (Math.abs(roll.dx) > 0.08) h.face = roll.dx < 0 ? -1 : 1;
+    run.swing.on = false;
+    run.events.push({ type: 'roll', dx: roll.dx, dy: roll.dy });
+  }
+  if (roll.t > 0) {
+    const go = (HUNT.roll.length / HUNT.roll.seconds) * min(STEP, roll.t);
+    roll.t = max(0, roll.t - STEP);
+    h.x += roll.dx * go;
+    h.y += roll.dy * go;
+    h.moving = true;
+  } else if (h.moving) {
+    const go = ((HUNT.speed * (run.swing.on && !run.swing.landed ? HUNT.swingSpeed : 1)) / max(1, long)) * STEP;
+    h.x += input.dx * go;
+    h.y += input.dy * go;
     if (!run.swing.on && Math.abs(input.dx) > 0.08) h.face = input.dx < 0 ? -1 : 1;
   }
-  keepIn(run, h, 6);
+  if (run.sealed || run.locked) keep(run, h, HUNT.wall, run.locked);
+  else keepOn(run.map, h, HUNT.wall);
   h.vx = (h.x - x) / STEP;
   h.vy = (h.y - y) / STEP;
+  for (const r of run.map.rooms) if (!run.seen[r.id] && hypot(r.x - h.x, r.y - h.y) < r.r) run.seen[r.id] = true;
 }
 
 /** From his middle to the monster's edge. */
@@ -325,7 +446,7 @@ function nearest(run: HuntRun, reach: number): Mob | null {
   let gap = reach;
   for (const m of run.mobs) {
     const g = gapTo(run, m);
-    if (g <= gap) [best, gap] = [m, g];
+    if (g <= gap && open(run, m) && sees(run.map, run.hero, m)) [best, gap] = [m, g];
   }
   return best;
 }
@@ -333,6 +454,7 @@ function nearest(run: HuntRun, reach: number): Mob | null {
 function strike(run: HuntRun, rng: Rng): void {
   const w = HUNT.weapon[run.weapon.recipe.type];
   const { swing, hero } = run;
+  if (hero.roll.t > 0) return;
   if (swing.on) {
     swing.t += STEP;
     if (!swing.landed) {
@@ -390,7 +512,7 @@ function land(run: HuntRun, rng: Rng): void {
       const far = hypot(dx, dy);
       on = far - body <= w.reach + 12 && (far < body || Math.abs(turn(h.aim, Math.atan2(dy, dx))) <= w.arc + Math.asin(min(1, body / far)) * 0.7);
     }
-    if (!on) continue;
+    if (!on || !open(run, m) || !sees(run.map, h, m)) continue;
     hits++;
     hurtMob(run, m, dmg, crit, w.shape === 'slam' ? Math.atan2(m.y - sy, m.x - sx) : h.aim, w.knock, w.stun, rng);
   }
@@ -398,13 +520,12 @@ function land(run: HuntRun, rng: Rng): void {
 }
 
 function hurtMob(run: HuntRun, m: Mob, dmg: number, crit: boolean, aim: number, knock: number, stun: boolean, rng: Rng): void {
-  m.hp -= dmg;
-  const dead = m.hp <= 0;
-  run.events.push({ type: 'hit', id: m.id, x: m.x, y: m.y, amount: max(1, Math.round(dmg)), crit, edge: run.edge, aim, dead });
-  if (dead) {
-    kill(run, m, rng);
-    return;
-  }
+  wake(run, run.packs[m.pack], rng);
+  const e = HUNT.element;
+  if (run.weapon.element === 'fire') m.burn = e.fire.seconds;
+  if (run.weapon.element === 'poison') m.poison = e.poison.seconds;
+  if (run.weapon.element === 'ice') m.slow = e.ice.seconds;
+  if (harm(run, m, dmg, crit, aim, rng)) return;
   const push = m.is === 'boss' ? 0.08 : m.elite ? 0.25 : m.kind.rooted ? 0 : m.state === 'act' ? 0.3 : 1;
   m.kx += cos(aim) * knock * push * 4;
   m.ky += sin(aim) * knock * push * 4;
@@ -416,10 +537,37 @@ function hurtMob(run: HuntRun, m: Mob, dmg: number, crit: boolean, aim: number, 
     m.of = 0.45;
     m.cool = max(m.cool, 0.8);
   }
-  if (m.is === 'boss' && !m.angry && m.hp < m.max * HUNT.rageAt) {
+}
+
+/** Takes life from a monster; whether it fell. */
+function harm(run: HuntRun, m: Mob, dmg: number, crit: boolean, aim: number, rng: Rng, by?: 'burn' | 'poison'): boolean {
+  m.hp -= dmg;
+  const dead = m.hp <= 0;
+  run.events.push({ type: 'hit', id: m.id, x: m.x, y: m.y, amount: max(1, Math.round(dmg)), crit, edge: by ? 0 : run.edge, aim, dead, ...(by && { by }) });
+  if (dead) kill(run, m, rng);
+  else if (m.is === 'boss' && !m.elite && !m.angry && m.hp < m.max * HUNT.rageAt) {
     m.angry = true;
     m.cool = min(m.cool, 0.5);
     run.events.push({ type: 'rage', id: m.id });
+  }
+  return dead;
+}
+
+/** What the element goes on doing. */
+function suffer(run: HuntRun, rng: Rng): void {
+  const e = HUNT.element;
+  for (let i = run.mobs.length - 1; i >= 0; i--) {
+    const m = run.mobs[i];
+    m.slow = max(0, m.slow - STEP);
+    if (m.burn <= 0 && m.poison <= 0) continue;
+    m.tick += STEP;
+    if (m.tick >= HUNT.dotEvery) {
+      m.tick -= HUNT.dotEvery;
+      const by = m.burn > 0 ? 'burn' : 'poison';
+      harm(run, m, run.power * HUNT.dotEvery * (by === 'burn' ? e.fire.harm : e.poison.harm), false, 0, rng, by);
+    }
+    m.burn = max(0, m.burn - STEP);
+    m.poison = max(0, m.poison - STEP);
   }
 }
 
@@ -430,17 +578,19 @@ const dropMarks = (run: HuntRun, by: number): void => {
 function kill(run: HuntRun, m: Mob, rng: Rng): void {
   run.mobs.splice(run.mobs.indexOf(m), 1);
   dropMarks(run, m.id);
+  const p = run.packs[m.pack];
+  p.left--;
+  if (run.weapon.element === 'holy') heal(run, HUNT.element.holy.heal, 'holy');
   // spread what is left over those still to fall; the last one drops the rest
-  const others = run.mobs.length + run.toSpawn;
-  let n = others ? 0 : run.hidden.length;
-  if (others && run.hidden.length) {
-    const share = run.hidden.length / (others + 1);
+  let n = p.hidden.length;
+  if (p.left && n) {
+    const share = n / (p.left + 1);
     n = Math.floor(share) + (rng.next() < share % 1 ? 1 : 0);
   }
-  for (const item of run.hidden.splice(0, n)) {
+  for (const item of p.hidden.splice(0, n)) {
     const [a, far] = [rng.next() * 2 * PI, 20 + rng.next() * 45];
-    const drop: Drop = { id: run.nextId++, item, x: m.x + cos(a) * far, y: m.y + sin(a) * far, t: 0, pulled: false };
-    keepIn(run, drop, 0);
+    const drop: Drop = { id: run.nextId++, pack: p.id, item, x: m.x + cos(a) * far, y: m.y + sin(a) * far, t: 0, pulled: false };
+    keep(run, drop, HUNT.wall, p.lair);
     run.drops.push(drop);
     run.events.push({ type: 'drop', drop });
   }
@@ -448,34 +598,77 @@ function kill(run: HuntRun, m: Mob, rng: Rng): void {
 
 function hurtHero(run: HuntRun, dmg: number): boolean {
   const h = run.hero;
-  if (h.safe > 0 || h.hp <= 0) return false;
+  if (h.safe > 0 || h.hp <= 0 || h.roll.t > 0) return false;
   dmg = Math.round(dmg * HUNT.weapon[run.weapon.recipe.type].guard * (run.supplies.includes('salve') ? SUPPLIES.salveDamage : 1));
   h.hp = max(0, h.hp - dmg);
   h.safe = HUNT.safeSeconds;
   run.events.push({ type: 'hurt', x: h.x, y: h.y, amount: dmg });
   if (run.potion && h.hp > 0 && h.hp < SUPPLIES.potion.under) {
     run.potion = false;
-    const amount = min(HUNT.life - h.hp, SUPPLIES.potion.heal);
-    h.hp += amount;
-    run.events.push({ type: 'heal', x: h.x, y: h.y, amount });
+    heal(run, SUPPLIES.potion.heal, 'potion');
   }
   return true;
 }
 
+/** Walks towards a point, not past it. */
+function goTo(m: Mob, x: number, y: number, speed: number): void {
+  const [dx, dy] = [x - m.x, y - m.y];
+  const far = hypot(dx, dy);
+  if (far < 6 || !speed) return;
+  const go = min(far, speed * STEP);
+  m.x += (dx / far) * go;
+  m.y += (dy / far) * go;
+  m.moving = true;
+  if (Math.abs(dx) > 14) m.face = dx < 0 ? -1 : 1;
+}
+
+/** Asleep: about its home, or on the way back to it. */
+function stray(run: HuntRun, m: Mob, rng: Rng): void {
+  const home = { x: m.homeX, y: m.homeY };
+  if (m.hp < m.max) m.hp = min(m.max, m.hp + m.max * HUNT.mend * STEP);
+  if (hypot(m.x - home.x, m.y - home.y) > HUNT.stray * 1.8) {
+    if ((tickOf(run) + m.id) % 6 === 0) {
+      const p = way(run.map, m, home);
+      [m.goX, m.goY] = [p.x, p.y];
+    }
+    m.cool = 0;
+    return goTo(m, m.goX, m.goY, m.kind.speed);
+  }
+  if (m.cool <= 0) {
+    const [a, far] = [rng.next() * 2 * PI, rng.next() * HUNT.stray];
+    [m.goX, m.goY] = [home.x + cos(a) * far, home.y + sin(a) * far];
+    m.cool = 1.5 + rng.next() * 3.5;
+  }
+  goTo(m, m.goX, m.goY, m.kind.speed * HUNT.straySpeed);
+}
+
 function moveMob(run: HuntRun, m: Mob, rng: Rng): void {
   const h = run.hero;
-  const speed = m.kind.speed * (m.angry ? HUNT.rageSpeed : 1);
+  const slow = m.slow > 0 ? HUNT.element.ice.slow : 1;
+  const speed = m.kind.speed * (m.angry ? HUNT.rageSpeed : 1) * slow;
   m.x += m.kx * STEP;
   m.y += m.ky * STEP;
   m.kx *= 0.86;
   m.ky *= 0.86;
   m.t += STEP;
-  m.cool -= STEP;
+  m.cool -= STEP * slow;
   m.moving = false;
+  if (!m.awake) {
+    stray(run, m, rng);
+    return keepMob(run, m, m);
+  }
   const [dx, dy] = [h.x - m.x, h.y - m.y];
   const far = hypot(dx, dy) || 1;
+  if ((tickOf(run) + m.id) % 6 === 0) {
+    m.sight = sees(run.map, m, h);
+    if (!m.sight) {
+      const p = way(run.map, m, h);
+      [m.goX, m.goY] = [p.x, p.y];
+    }
+  }
 
-  if (m.state === 'walk') {
+  if (m.state === 'walk' && !m.sight) goTo(m, m.goX, m.goY, speed);
+  else if (m.state === 'walk') {
     if (Math.abs(dx) > 14) m.face = dx < 0 ? -1 : 1;
     if (m.cool <= 0) begin(run, m, far, rng);
     if (m.state === 'walk' && !m.kind.rooted) {
@@ -484,7 +677,9 @@ function moveMob(run: HuntRun, m: Mob, rng: Rng): void {
       const go = off > 12 ? 1 : off < -50 && m.is !== 'boss' ? -0.5 : 0;
       // each comes in from its own side, straightening out as it gets there
       const lean = go === 1 && m.is !== 'boss' ? ((m.id % 5) - 2) * HUNT.approach * min(1, off / 160) : 0;
-      const [wx, wy] = [dx * cos(lean) - dy * sin(lean), dx * sin(lean) + dy * cos(lean)];
+      let [wx, wy] = [dx * cos(lean) - dy * sin(lean), dx * sin(lean) + dy * cos(lean)];
+      // not into the side of a doorway
+      if (lean && !inside(run.map, m.x + (wx / far) * 60, m.y + (wy / far) * 60, m.kind.body)) [wx, wy] = [dx, dy];
       const round = go === 1 || m.is === 'boss' ? 0 : (m.id % 2 ? 1 : -1) * 0.45;
       if (go || round) {
         m.x += ((wx * go - dy * round) / far) * speed * STEP;
@@ -516,7 +711,7 @@ function moveMob(run: HuntRun, m: Mob, rng: Rng): void {
     m.state = 'walk';
     m.t = 0;
   }
-  if (!(m.kind.fly && m.state === 'act')) keepMob(run, m, m);
+  keepMob(run, m, m);
 }
 
 function rest(m: Mob): void {
@@ -551,7 +746,7 @@ function begin(run: HuntRun, m: Mob, far: number, rng: Rng): void {
   m.fromX = m.x;
   m.fromY = m.y;
   if (move.kind === 'dash') {
-    mark(run, m, 'line', m.x, m.y, wind, { aim: m.aim, len: move.len!, size, dmg: 0 });
+    mark(run, m, 'line', m.x, m.y, wind, { aim: m.aim, len: free(run.map, m, m.aim, move.len!, wallOf(m)), size, dmg: 0 });
   } else if (move.kind === 'slam') {
     const out = min(far, m.kind.body + size * 0.45);
     mark(run, m, 'circle', m.x + cos(m.aim) * out, m.y + sin(m.aim) * out, wind, { size });
@@ -564,11 +759,14 @@ function begin(run: HuntRun, m: Mob, far: number, rng: Rng): void {
       // the first under his feet, the rest around him, one after the other
       const [a, r] = [rng.next() * 2 * PI, i ? 70 + rng.next() * 190 : 0];
       const p = { x: h.x + cos(a) * r, y: h.y + sin(a) * r };
-      if (i) keepIn(run, p, 0);
+      if (i) keep(run, p, 0, run.locked);
       mark(run, m, 'circle', p.x, p.y, wind + i * 0.13, { size });
     }
   } else if (move.kind === 'lines') {
-    for (let i = 0; i < count; i++) mark(run, m, 'line', m.x, m.y, wind, { aim: m.aim + (i - (count - 1) / 2) * (move.spread ?? 0), len: move.len!, size });
+    for (let i = 0; i < count; i++) {
+      const aim = m.aim + (i - (count - 1) / 2) * (move.spread ?? 0);
+      mark(run, m, 'line', m.x, m.y, wind, { aim, len: free(run.map, m, aim, move.len!), size });
+    }
   } else if (move.kind === 'ring') {
     mark(run, m, 'ring', m.x, m.y, wind, { size, inner: move.inner! });
   }
@@ -585,21 +783,19 @@ function act(run: HuntRun, m: Mob, move: HuntMove, rng: Rng): void {
     m.fromX = m.x;
     m.fromY = m.y;
     if (move.kind === 'dash') {
-      m.toX = m.x + cos(m.aim) * move.len!;
-      m.toY = m.y + sin(m.aim) * move.len!;
-      const end = { x: m.toX, y: m.toY };
-      keepMob(run, m, end);
-      // stops where the open ground does, still on its line
-      const part = min(1, max(0.25, hypot(end.x - m.x, end.y - m.y) / move.len!));
-      m.toX = m.x + (m.toX - m.x) * part;
-      m.toY = m.y + (m.toY - m.y) * part;
-      m.of = (move.len! * part) / move.speed!;
+      const len = max(40, free(run.map, m, m.aim, move.len!, wallOf(m)));
+      m.toX = m.x + cos(m.aim) * len;
+      m.toY = m.y + sin(m.aim) * len;
+      m.of = len / move.speed!;
     } else {
       // a curve that passes through where he stands now and ends off to the side
       const aim = Math.atan2(h.y - m.y, h.x - m.x) + (rng.next() < 0.5 ? 0.55 : -0.55);
       const k = 0.55;
       m.toX = h.x + cos(aim) * 210;
       m.toY = h.y + sin(aim) * 210;
+      const end = { x: m.toX, y: m.toY };
+      keepMob(run, m, end);
+      [m.toX, m.toY] = [end.x, end.y];
       m.midX = (h.x - (1 - k) ** 2 * m.x - k * k * m.toX) / (2 * k * (1 - k));
       m.midY = (h.y - (1 - k) ** 2 * m.y - k * k * m.toY) / (2 * k * (1 - k));
       m.of = (hypot(h.x - m.x, h.y - m.y) + 210) / move.speed!;
@@ -623,8 +819,7 @@ function act(run: HuntRun, m: Mob, move: HuntMove, rng: Rng): void {
 }
 
 /** They do not stand in one another, and leave room between, so that each can be told apart. */
-function apart(run: HuntRun): void {
-  const { mobs } = run;
+function apart(run: HuntRun, mobs: Mob[]): void {
   for (let i = 0; i < mobs.length; i++) {
     for (let j = i + 1; j < mobs.length; j++) {
       const [a, b] = [mobs[i], mobs[j]];
@@ -638,6 +833,8 @@ function apart(run: HuntRun): void {
       const push = (over * 0.08) / d;
       if (!a.kind.rooted) { a.x -= dx * push; a.y -= dy * push; }
       if (!b.kind.rooted) { b.x += dx * push; b.y += dy * push; }
+      keepMob(run, a, a);
+      keepMob(run, b, b);
     }
   }
 }
@@ -666,17 +863,19 @@ function runMarks(run: HuntRun): void {
 }
 
 function runShots(run: HuntRun, rng: Rng): void {
-  const { shots, hero, ground } = run;
-  const [top, bottom] = [ground[0].y - 260, ground[ground.length - 1].y + 260];
+  const { shots, hero, map } = run;
+  const l = map.rooms[map.lair];
   for (let i = shots.length - 1; i >= 0; i--) {
     const s = shots[i];
     s.x += s.vx * STEP;
     s.y += s.vy * STEP;
-    let gone = s.x < -40 || s.x > 760 || s.y < top || s.y > bottom;
+    // walls stop them, and so does the edge of the lair while it is shut
+    const out = hypot(s.x - l.x, s.y - l.y) > l.r;
+    let gone = !inside(map, s.x, s.y) || (run.locked ? out : run.sealed && !out);
     if (s.mine) {
       for (let j = run.mobs.length - 1; j >= 0 && !gone; j--) {
         const m = run.mobs[j];
-        if (s.hits.includes(m.id) || hypot(m.x - s.x, m.y - s.y) > m.kind.body + s.size) continue;
+        if (s.hits.includes(m.id) || !open(run, m) || hypot(m.x - s.x, m.y - s.y) > m.kind.body + s.size) continue;
         s.hits.push(m.id);
         hurtMob(run, m, s.dmg, s.crit, Math.atan2(s.vy, s.vx), HUNT.weapon.bow.knock, false, rng);
         s.dmg *= HUNT.arrowLater;
@@ -700,7 +899,7 @@ function runDrops(run: HuntRun): void {
     const go = HUNT.magnetSpeed * STEP;
     if (far <= go + 16) {
       run.drops.splice(i, 1);
-      run.picked.push(d.item);
+      if (!run.packs[d.pack].cleared) run.picked.push(d.item);
       run.events.push({ type: 'pick', item: d.item, x: h.x, y: h.y });
     } else {
       d.x += (dx / far) * go;

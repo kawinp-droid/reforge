@@ -3,8 +3,9 @@ import { playHunt, testWeapon } from '../scripts/huntBot';
 import { SHOP, SUPPLIES, TUTORIAL } from '../src/core/config';
 import { BASE_MATERIALS, DUNGEONS, HUNTS, WEAPON_TYPES, dungeon, material } from '../src/core/data';
 import { forge, newGame } from '../src/core/game';
-import { STEP, createRun, rollWaveLoot, startWave, step, waveLoot, type HuntEvent } from '../src/core/hunt';
-import { FLOORS, huntBreaks, huntWear, startHunt, wavesOf } from '../src/core/hunting';
+import { STEP, createRun, lootCounts, rollLoot, startFloor, step, type HuntEvent } from '../src/core/hunt';
+import { enter, floorRun } from './huntHelpers';
+import { FLOORS, huntBreaks, huntWear, startHunt } from '../src/core/hunting';
 import { rngFrom } from '../src/core/rng';
 import { parseSave } from '../src/core/save';
 import type { GameState, Supply, Weapon } from '../src/core/types';
@@ -45,7 +46,6 @@ describe('taking supplies', () => {
     expect(load(out)).toEqual(out);
     const { supplies, ...hunt } = out.hunt!;
     expect(load({ ...out, hunt }).hunt).toEqual({ ...hunt, supplies: [] });
-    for (const v of [3, 2, 1]) expect(load({ ...out, v, hunt }).hunt).toEqual({ ...hunt, supplies: [] });
     for (const bad of [5, 'potion', ['gold', 'potion', 'potion', 'salve', 'charm'], null])
       expect(load({ ...out, hunt: { ...hunt, supplies: bad } }).hunt!.supplies).toEqual(Array.isArray(bad) ? ['potion', 'salve'] : []);
   });
@@ -67,9 +67,8 @@ describe('whetstone', () => {
 describe('in the fight', () => {
   /** Stands still among monsters until `until`; the events of all steps. */
   const stand = (supplies: Supply[], hp: number, seed = 3) => {
-    const rng = rngFrom(seed);
-    const run = createRun('meadow', testWeapon('sword', 0.0001), 1560, supplies);
-    startWave(run, 1, rng);
+    const { run, rng } = floorRun({ power: 0.0001, supplies, seed });
+    enter(run, rng);
     run.hero.hp = hp;
     const events: HuntEvent[] = [];
     for (let i = 0; i < 30 / STEP && run.phase === 'fight' && !events.some(e => e.type === 'hurt'); i++) events.push(...step(run, { dx: 0, dy: 0 }, rng).slice());
@@ -89,11 +88,11 @@ describe('in the fight', () => {
     expect(heal).toMatchObject({ amount: SUPPLIES.potion.heal });
     expect(run.hero.hp).toBe(SUPPLIES.potion.under - hurt.amount + SUPPLIES.potion.heal);
     expect(run.potion).toBe(false);
-    // not again, also in the next wave
+    // not again, also in the next pack
     run.hero.hp = 10;
     run.hero.safe = 0;
     const rng = rngFrom(4);
-    startWave(run, 2, rng);
+    enter(run, rng, 1);
     run.hero.hp = 30;
     for (let i = 0; i < 20 / STEP; i++) expect(step(run, { dx: 0, dy: 0 }, rng).some(e => e.type === 'heal')).toBe(false);
   });
@@ -108,13 +107,15 @@ describe('in the fight', () => {
   it('the charm rolls every piece once more and keeps the better', () => {
     for (const place of PLACES) {
       const worth = (supplies: Supply[]) => {
-        const run = createRun(place, testWeapon('sword', 1), 1560, supplies, FLOORS);
+        const run = createRun(place, testWeapon('sword', 1), supplies, FLOORS);
         const rng = rngFrom(11);
+        startFloor(run, FLOORS, rng);
+        const counts = lootCounts(run);
         let sum = 0;
-        for (let i = 0; i < 400; i++) for (let wave = 1; wave <= wavesOf(FLOORS); wave++) {
-          const loot = rollWaveLoot(run, wave, rng);
-          expect(loot).toHaveLength(waveLoot(run, wave));
-          if (wave === wavesOf(FLOORS)) expect(material(loot[0]).tier).toBe(Math.max(...dungeon(place).drops.map(([t]) => t)));
+        for (let i = 0; i < 400; i++) for (const p of run.packs) {
+          const loot = rollLoot(run, p, counts[p.id], rng);
+          expect(loot).toHaveLength(counts[p.id]);
+          if (p.lair) expect(material(loot[0]).tier).toBe(Math.max(...dungeon(place).drops.map(([t]) => t)));
           sum += loot.reduce((n, id) => n + SHOP.wholesale[material(id).tier], 0);
         }
         return sum;
@@ -130,7 +131,7 @@ describe('balance of the supplies', () => {
     let wins = 0;
     let life = 0;
     for (const place of PLACES) for (const type of WEAPON_TYPES) for (let seed = 1; seed <= 8; seed++) {
-      const r = playHunt(place, testWeapon(type, dungeon(place).power * POWER), seed, 'dodge', 1560, supplies);
+      const r = playHunt(place, testWeapon(type, dungeon(place).power * POWER), seed, 'dodge', supplies);
       if (r.won) [wins, life] = [wins + 1, life + r.life];
     }
     return { wins, life };

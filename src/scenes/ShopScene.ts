@@ -4,8 +4,9 @@ import { ShopHelpers, helperHeight, shopHelperKeys } from './shop/helpers';
 import { takeData } from '../view/sceneData';
 import type { ClockScene } from './ClockScene';
 import { celebrate } from '../view/levelUp';
+import { heartsOf } from '../core/expedition';
 import { EXPEDITION, SHOP, TUTORIAL } from '../core/config';
-import { rescueReady, setTutorial, takeRescue } from '../core/game';
+import { meet, rescueReady, setTutorial, takeRescue } from '../core/game';
 import type { GameState, Special } from '../core/types';
 import { t } from '../i18n';
 import { act, getState, onChange } from '../store';
@@ -28,6 +29,7 @@ import { type TutorialHandle, showTutorial } from './TutorialOverlay';
 import { ShopStage } from './shop/stage';
 import { loadRoom, shopRoom } from '../view/shopRoom';
 import { drawShowcase, pointAtShowcase, showcaseKey } from './shop/showcase';
+import { Greeting, greetingFor } from './shop/greeting';
 import { openShowcase } from './ShowcaseSheet';
 import { showcasePlaces } from '../core/shop';
 import { showcaseTold } from '../view/flags';
@@ -74,6 +76,8 @@ export class ShopScene extends Phaser.Scene {
   private note: Objects = [];
   /** An order is being handed over: the counter is theirs until they have left. */
   private handing = false;
+  /** Someone new is introducing themself. */
+  private greeting: Greeting | null = null;
   /** The haggle sheet is up: it shows the customer itself, and what it did is shown here once it has closed. */
   private haggling = false;
   private coach: TutorialHandle | null = null;
@@ -106,7 +110,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Something lies over the shop, or is being shown: the helpers leave the shelf alone (`view/hands.ts`). */
   get handsOn(): boolean {
-    return !this.told && (!!this.sheet || this.handing || this.haggling || !!this.gift || !!this.stage?.busy);
+    return !this.told && (!!this.sheet || !!this.greeting || this.handing || this.haggling || !!this.gift || !!this.stage?.busy);
   }
 
   preload(): void {
@@ -126,6 +130,7 @@ export class ShopScene extends Phaser.Scene {
     this.note = [];
     this.board = false;
     this.handing = false;
+    this.greeting = null;
     this.haggling = false;
     this.door = [];
     this.quiet = null;
@@ -164,6 +169,7 @@ export class ShopScene extends Phaser.Scene {
   update(): void {
     if (this.told) return;
     this.stage.update();
+    this.greeting?.update();
     // the save is ahead of what is being shown: the rest of the shop follows when that is over
     if (this.dirty && !this.stage.busy && !this.handing && !this.haggling) this.refresh();
     this.syncPedlar();
@@ -215,7 +221,7 @@ export class ShopScene extends Phaser.Scene {
       });
       return;
     }
-    const open = !this.sheet && !this.haggling && !this.gift;
+    const open = !this.sheet && !this.haggling && !this.gift && !this.greeting;
     this.pedlar.setVisible(open);
     // one word from her at a time: the showcase's comes first
     if (open && !this.untold && s.tutorial >= TUTORIAL.done && (!showcasePlaces(s) || showcaseTold())) {
@@ -279,6 +285,8 @@ export class ShopScene extends Phaser.Scene {
       // the sign moves up out of the way of the note
       : `none:${s.shelf.length > 0}:${s.orders.length > 0}`;
     if (customerKey !== this.keys.customer) {
+      // cut short, not met: they greet again another time
+      this.dropGreeting();
       // the board is about no one at the counter: it stays
       if (!this.board) {
         this.sheet?.destroy();
@@ -292,8 +300,21 @@ export class ShopScene extends Phaser.Scene {
 
     if (this.trips?.key !== tripsKey(s)) this.drawTrips(s);
 
-    if (rescueReady(s) && !this.gift) this.showGift();
+    if (rescueReady(s) && !this.gift && !this.greeting) this.showGift();
+    if (this.greeting) for (const o of this.caseHint) if (o.active) (o as Phaser.GameObjects.Text).setVisible(false);
     this.showCoach(s);
+  }
+
+  private dropGreeting(): void {
+    const greeting = this.greeting;
+    if (!greeting) return;
+    this.greeting = null;
+    greeting.destroy();
+    // the walk in may still be under way: its end finds the greeting gone
+    this.stage.skip();
+    for (const o of this.customer) o.destroy();
+    this.customer = [];
+    for (const o of this.caseHint) if (o.active) (o as Phaser.GameObjects.Text).setVisible(true);
   }
 
   private drawCases(s: GameState): void {
@@ -422,19 +443,36 @@ export class ShopScene extends Phaser.Scene {
 
     const a = s.town.find(x => x.id === v.adventurerId);
     const special = specialOf(v);
+    const newcomer = greetingFor(s);
+    // whatever lies over the shop is closed first: the introduction is not made behind it
+    if (newcomer && this.sheet) {
+      this.keys.customer = '-';
+      return;
+    }
     const look: Look = special ? { special } : v.order ? { adventurer: v.order.look } : a ? { adventurer: a.look } : { villager: villagerOf(v) - 1 };
     this.fetch(this.poses(s), () => {
       // someone else may have come, or the wait may have been for nothing
       if (this.keys.customer !== key) return;
       const words = this.drawWords(s);
       this.customer = [words.bubble, words.tag, words.sell];
-      const fresh = greeted !== key;
-      this.stage.greet(look, fresh, words.bottom + 6, () => {
+      // someone new walks in even if the shop was left while they were on the way
+      const fresh = !!newcomer || greeted !== key;
+      const arrived = () => {
         greeted = key;
         this.here = true;
         this.speak(words);
         this.dirty = true;
-      });
+      };
+      if (!newcomer) return void this.stage.greet(look, fresh, words.bottom + 6, arrived);
+      const greeting = (this.greeting = new Greeting(this, this.stage, newcomer, this.layout().tripTop, () => {
+        this.greeting = null;
+        for (const o of this.caseHint) if (o.active) (o as Phaser.GameObjects.Text).setVisible(true);
+        this.stage.strike('ask', words.bottom + 6);
+        act(x => meet(x, newcomer.id));
+        arrived();
+      }));
+      const top = Math.max(words.bottom, greeting.bottom) + 6;
+      this.stage.greet(look, fresh, top, () => greeting.start(top));
       if (special) this.stage.special(special, fresh, t(`special.${special}`), t('special.arrive'));
     });
   }
@@ -501,7 +539,7 @@ export class ShopScene extends Phaser.Scene {
         txt(this, 0, 0, wishLine(o), 28, '#8a4a00', { weight: 700, wrap: 590 }),
       );
     } else if (a) {
-      const hearts = `${'♥'.repeat(a.hearts)}${'♡'.repeat(EXPEDITION.maxHearts - a.hearts)}`;
+      const hearts = `${'♥'.repeat(heartsOf(a))}${'♡'.repeat(EXPEDITION.maxHearts - heartsOf(a))}`;
       name = `${a.name} · ${t(`race.${a.look}`)} · ${t('ret.level', { n: a.level })}  ${hearts}`;
       says.push(
         txt(this, 0, 0, `“${t(`say.${a.look}.${lineOf(a.id, v.dungeon!, 3)}`)}”`, 30, INK.dark, { wrap: 590 }),

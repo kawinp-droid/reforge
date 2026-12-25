@@ -10,7 +10,7 @@ const w = (power: number, durability: number): Weapon => ({
   stats: { power, durability, beauty: 1 }, wear: 0, element: null, pair: null, name: null,
 });
 const a = (level: number, weapon: Weapon | null = w(10, 10)): Adventurer =>
-  ({ id: 2, name: 'x', look: 0, favourite: 'bow', level, hearts: 0, weapon, trip: null, restUntil: 0, wins: 0, fails: 0, lastDungeon: null });
+  ({ id: 2, name: 'x', look: 0, favourite: 'bow', level, bond: 0, xp: 0, met: true, weapon, trip: null, restUntil: 0, wins: 0, fails: 0, lastDungeon: null });
 
 /** Departs with successive seeds until the trip matches. */
 function trip(match: (t: Adventurer) => boolean, from: Adventurer, firstTrip = true): Adventurer {
@@ -26,8 +26,8 @@ describe('chance', () => {
     expect(successChance(w(10, 10), a(1), meadow)).toBeCloseTo(0.469, 2);
     expect(successChance(w(9999, 9999), a(25), meadow)).toBe(0.97);
     expect(successChance(w(10, 1), a(1), meadow)).toBeCloseTo(0.319, 2);
-    expect(lossRisk(w(10, 10), a(1), meadow)).toBeCloseTo((1 - 0.469) * 0.3, 2);
-    expect(lossRisk(w(10, 10), { ...a(1), hearts: 5 }, meadow)).toBe(0);
+    expect(lossRisk(w(10, 10), a(1), meadow)).toBeCloseTo(0.273, 2);
+    expect(lossRisk(w(10, 10), { ...a(1), bond: 40 }, meadow)).toBeCloseTo(0.137, 2);
   });
 
   it('counts the favourite type and elements', () => {
@@ -49,12 +49,11 @@ describe('depart', () => {
     expect(depart(a(1, w(10, 1)), meadow, 0, true, rngFrom(1)).trip!.breaks).toBe(true);
   });
 
-  it('never loses anyone after the first trip, and only brings loot home on success', () => {
+  it('only brings loot home on success', () => {
     const rng = rngFrom(5);
     let failed = 0;
     for (let i = 0; i < 2000; i++) {
       const t = depart(a(1), meadow, 0, false, rng).trip!;
-      expect(t.lost).toBe(false);
       if (!t.success) {
         failed++;
         expect(t.loot).toEqual([]);
@@ -67,11 +66,11 @@ describe('depart', () => {
     expect(failed).toBeGreaterThan(0);
   });
 
-  it('can lose someone on the first trip', () => {
+  it('can lose someone', () => {
     const rng = rngFrom(9);
     let lost = 0;
     for (let i = 0; i < 2000; i++) if (depart(a(1), meadow, 0, true, rng).trip!.lost) lost++;
-    expect(lost / 2000).toBeCloseTo(0.159, 1);
+    expect(lost / 2000).toBeCloseTo(0.273, 1);
     expect(lost).toBeGreaterThan(0);
   });
 });
@@ -86,24 +85,24 @@ describe('settle', () => {
   it('rewards a success', () => {
     const t = trip(x => x.trip!.success, a(1));
     const { adventurer, ret } = settle(t, 500000);
-    expect(adventurer).toMatchObject({ level: 2, hearts: 1, wins: 1, fails: 0, trip: null, restUntil: 61000 + 60000 });
+    expect(adventurer).toMatchObject({ level: 1, xp: 1, bond: 1, wins: 1, fails: 0, trip: null, restUntil: 61000 + 60000 });
     expect(ret).toEqual({ adventurer, trip: t.trip });
   });
 
-  it('gives no level or heart for a repeat trip, but still counts it', () => {
+  it('gives no bond for a repeat trip, but still counts it', () => {
     const t = trip(x => x.trip!.success, a(1), false);
     const { adventurer, ret } = settle(t, 500000);
-    expect(adventurer).toMatchObject({ level: 1, hearts: 0, wins: 1, restUntil: 61000 + 60000 });
+    expect(adventurer).toMatchObject({ level: 1, xp: 1, bond: 0, wins: 1, restUntil: 61000 + 60000 });
     expect(ret!.trip.loot.length).toBeGreaterThan(0);
   });
 
-  it('caps level and hearts', () => {
-    const t = trip(x => x.trip!.success, { ...a(25), hearts: 5 });
-    expect(settle(t, 500000).adventurer).toMatchObject({ level: 25, hearts: 5 });
+  it('caps the level', () => {
+    const t = trip(x => x.trip!.success, { ...a(25), bond: 40 });
+    expect(settle(t, 500000).adventurer).toMatchObject({ level: 25, xp: 0, bond: 41 });
   });
 
   it('rests one trip length after a failure and removes a broken weapon', () => {
-    const t = trip(x => !x.trip!.success, a(1, w(10, 1)), false);
+    const t = trip(x => !x.trip!.success && !x.trip!.lost, a(1, w(10, 1)), false);
     expect(settle(t, 500000).adventurer).toMatchObject({ level: 1, fails: 1, weapon: null, restUntil: 61000 + 60000 });
   });
 
@@ -131,23 +130,23 @@ describe('settle', () => {
 describe('newAdventurer', () => {
   it('rolls a fresh townsperson', () => {
     const n = newAdventurer(4, 3, rngFrom(11));
-    expect(n).toMatchObject({ id: 4, level: 3, hearts: 0, weapon: null, trip: null, restUntil: 0, wins: 0, fails: 0, lastDungeon: null });
+    expect(n).toMatchObject({ id: 4, level: 3, bond: 0, xp: 0, met: false, weapon: null, trip: null, restUntil: 0, wins: 0, fails: 0, lastDungeon: null });
     expect(NAMES[n.look]).toContain(n.name);
     expect(WEAPON_TYPES).toContain(n.favourite);
-    expect(Number.isInteger(n.look) && n.look >= 0 && n.look < 8).toBe(true);
+    expect(Number.isInteger(n.look) && n.look >= 0 && n.look < 12).toBe(true);
   });
 
-  it('has a list of names for each of the 8 looks', () => {
-    expect(NAMES).toHaveLength(8);
+  it('has a list of names for each of the 12 looks', () => {
+    expect(NAMES).toHaveLength(12);
     for (const list of NAMES) expect(new Set(list).size).toBeGreaterThanOrEqual(4);
   });
 
   it('gives a look and a name nobody in town has', () => {
     const rng = rngFrom(2);
     const town: Adventurer[] = [];
-    for (let i = 0; i < 8; i++) town.push(newAdventurer(i, 1, rng, town));
-    expect(new Set(town.map(a => a.look)).size).toBe(8);
-    for (let i = 8; i < 32; i++) town.push(newAdventurer(i, 1, rng, town));
-    expect(new Set(town.map(a => a.name)).size).toBe(32);
+    for (let i = 0; i < 12; i++) town.push(newAdventurer(i, 1, rng, town));
+    expect(new Set(town.map(a => a.look)).size).toBe(12);
+    for (let i = 12; i < 48; i++) town.push(newAdventurer(i, 1, rng, town));
+    expect(new Set(town.map(a => a.name)).size).toBe(48);
   });
 });

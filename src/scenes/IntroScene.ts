@@ -8,6 +8,7 @@ import { PALETTE } from '../view/fx/palette';
 import { rays } from '../view/fx/rays';
 import { askNow } from '../view/install';
 import { openInstall } from './InstallSheet';
+import { openRestart } from './RestartSheet';
 import { askNames } from '../view/nameEntry';
 import { validName } from '../view/name';
 import { OpeningAct, type Anvil } from '../view/openingAct';
@@ -72,8 +73,12 @@ export class TitleScene extends Phaser.Scene {
     const start = button(this, width / 2, height - 200, 440, t('title.start'), () => {
       // on a replay the story is already on its way
       if (data.replay) return;
-      sfx('door');
-      this.scene.start(getState().introDone ? 'Shop' : 'Intro');
+      const go = () => {
+        sfx('door');
+        this.scene.start(getState().introDone ? 'Shop' : 'Intro');
+      };
+      if (getState().restarted) openRestart(this, go);
+      else go();
     }, { h: 120, size: 48 }).setDepth(7);
     this.fx.pin(start);
     const version = txt(this, width / 2, height - 60, t('title.version', { v: __VERSION__ }), 24, INK.dim, { stroke: true }).setDepth(7);

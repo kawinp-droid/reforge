@@ -161,6 +161,12 @@ export function quenchWindow(tub = 1): { perfect: number; zero: number } {
   return { perfect: FORGE.quenchPerfectMs + more, zero: FORGE.quenchZeroMs + more };
 }
 
+/**
+ * Where the quench needle stands, 0-1 along its gauge, `offsetMs` from the moment: it runs for `runMs` to the
+ * middle at one speed, and has as far to go after it.
+ */
+export const quenchTrack = (offsetMs: number, runMs: number): number => Math.min(1, Math.max(0, 0.5 + offsetMs / (2 * runMs)));
+
 export function qualityFor(score: number, streak: number, roll: number): { quality: Quality; streak: number } {
   if (score < FORGE.superbAt) return { quality: score < FORGE.normalAt ? 'rough' : score < FORGE.goodAt ? 'normal' : 'good', streak };
   if (roll < FORGE.masterpieceChance || streak >= FORGE.masterpieceStreak) return { quality: 'masterpiece', streak: 0 };

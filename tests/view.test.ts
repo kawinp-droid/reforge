@@ -1,6 +1,6 @@
 import { gainToTell } from '../src/view/shopLogic';
 import { describe, expect, it } from 'vitest';
-import { DUNGEONS, MATERIALS, PAIRS, WEAPON_TYPES } from '../src/core/data';
+import { DUNGEONS, MATERIALS, NAMES, PAIRS, WEAPON_TYPES } from '../src/core/data';
 import { TEXT, t } from '../src/i18n';
 import { craftStats } from '../src/core/craft';
 import { previewStats } from '../src/view/preview';
@@ -47,7 +47,7 @@ describe('t', () => {
       ...PAIRS.map(p => `pair.${p.id}`),
       ...DUNGEONS.map(d => `dungeon.${d.id}`),
       ...WEAPON_TYPES.map(w => `type.${w}`),
-      ...Array.from({ length: 8 }, (_, i) => `race.${i}`),
+      ...NAMES.flatMap((_, i) => [`race.${i}`, `say.${i}.0`, `say.${i}.1`, `say.${i}.2`, `greet.${i}.0`, `greet.${i}.1`]),
     ];
     expect(keys.filter(k => !(k in TEXT))).toEqual([]);
   });

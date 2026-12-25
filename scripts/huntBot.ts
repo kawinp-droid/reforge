@@ -1,12 +1,17 @@
-/** Plays a hunt with the real rules, as an ordinary player would: keeps the weapon's distance and walks out of the marks. */
+/**
+ * Plays a hunt with the real rules, as an ordinary player would: walks from room to room, keeps the weapon's distance,
+ * walks out of the marks once seen, and rolls when that would come too late. Not perfect: late to see, and it forgets.
+ */
 import { HUNT } from '../src/core/config';
-import { createRun, inMark, startWave, step, toFloor, STEP, type HuntRun, type Mob } from '../src/core/hunt';
-import { FLOORS, wavesOf } from '../src/core/hunting';
+import { STEP, beginLair, createRun, inMark, startFloor, step, type HuntRun, type Input, type Mob, type Pack } from '../src/core/hunt';
+import { inside, roomAt, route, way } from '../src/core/huntMap';
+import { FLOORS } from '../src/core/hunting';
 import { rngFrom } from '../src/core/rng';
 import type { Rng, Supply, Weapon, WeaponType } from '../src/core/types';
 
 export type Play = 'dodge' | 'chase' | 'idle';
-export interface HuntResult { won: boolean; wave: number; seconds: number; life: number; loot: string[]; waves: string[][]; run: HuntRun }
+/** `packs`: the loot of each pack cleared, in order; `picked`: what he had besides when the run ended. */
+export interface HuntResult { won: boolean; cleared: number; seconds: number; life: number; loot: string[]; packs: string[][]; picked: string[]; run: HuntRun }
 
 export const testWeapon = (type: WeaponType, power: number, beauty = 0): Weapon => ({
   id: 1, recipe: { type, metal: 'copper', core: 'bone', grip: 'oak' }, quality: 'normal',
@@ -15,6 +20,10 @@ export const testWeapon = (type: WeaponType, power: number, beauty = 0): Weapon 
 
 /** Seconds before the bot sees a mark for what it is. */
 const REACTION = 0.3;
+/** Below this life it leaves the rooms it need not clear. */
+const SPARE = 55;
+/** The part of the blows it cannot walk away from that it thinks of rolling through. */
+const ROLLS = 0.5;
 
 function danger(run: HuntRun, x: number, y: number): number {
   let bad = 0;
@@ -37,85 +46,127 @@ function danger(run: HuntRun, x: number, y: number): number {
   return bad;
 }
 
-export function steer(run: HuntRun, play: Play): { dx: number; dy: number } {
+/** The pack it goes for next: the nearest by the rooms between, and the lair once that is open and the rest not worth it. */
+export function nextPack(run: HuntRun): Pack | null {
+  const left = run.packs.filter(p => !p.cleared && !p.lair);
+  const lair = run.packs.find(p => p.lair && !p.cleared) ?? null;
+  if (run.locked || (!run.sealed && (!left.length || run.hero.hp < SPARE))) return lair;
+  const at = roomAt(run.map, run.hero);
+  let best = lair;
+  let far = Infinity;
+  for (const p of left) {
+    const n = route(run.map, at, p.room).length;
+    if (n < far) [best, far] = [p, n];
+  }
+  return best;
+}
+
+export function steer(run: HuntRun, play: Play): Input {
   if (play === 'idle') return { dx: 0, dy: 0 };
   const h = run.hero;
   const want = HUNT.weapon[run.weapon.recipe.type].reach * 0.75;
   let target: Mob | null = null;
   let gap = Infinity;
   for (const m of run.mobs) {
+    if (!m.awake || !m.sight) continue;
     const g = Math.hypot(m.x - h.x, m.y - h.y) - m.kind.body;
-    if (g < gap) {
-      gap = g;
-      target = m;
-    }
+    if (g < gap) [gap, target] = [g, m];
   }
-  const [top, bottom] = [run.ground[0].y, run.ground[run.ground.length - 1].y];
+  const walk = (x: number, y: number): Input => {
+    const to = way(run.map, h, { x, y });
+    const far = Math.hypot(to.x - h.x, to.y - h.y) || 1;
+    return { dx: (to.x - h.x) / far, dy: (to.y - h.y) / far };
+  };
+  if (!target && !run.marks.length && !run.shots.length) {
+    // those after him and out of sight first, then the next room
+    const p = run.packs.find(o => o.awake) ?? nextPack(run);
+    if (!p) return { dx: 0, dy: 0 };
+    let to: { x: number; y: number } = run.map.rooms[p.room];
+    let far = Infinity;
+    if (!p.lair) for (const m of run.mobs) if (m.pack === p.id) {
+      const d = Math.hypot(m.x - h.x, m.y - h.y);
+      if (d < far) [far, to] = [d, m];
+    }
+    return walk(to.x, to.y);
+  }
   const cost = (x: number, y: number): number => {
     let c = play === 'dodge' ? danger(run, x, y) : 0;
     if (target) c += Math.abs(Math.hypot(target.x - x, target.y - y) - target.kind.body - want) * 0.12;
-    // off the open ground there is no way on
-    if (y < top || y > bottom || x < 70 || x > 650) c += 25;
+    // into the rock there is no way on
+    if (!inside(run.map, x, y, HUNT.wall)) c += 25;
     return c;
   };
-  let best = cost(h.x, h.y) - 1;
-  const way = { dx: 0, dy: 0 };
+  const here = cost(h.x, h.y);
+  let best = here - 1;
+  const go: Input = { dx: 0, dy: 0 };
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * 2 * Math.PI;
     for (const far of [45, 110]) {
       const c = cost(h.x + Math.cos(a) * far, h.y + Math.sin(a) * far) + (far > 50 ? 1 : 0);
       if (c >= best) continue;
       best = c;
-      way.dx = Math.cos(a);
-      way.dy = Math.sin(a);
+      go.dx = Math.cos(a);
+      go.dy = Math.sin(a);
     }
   }
-  return way;
+  if (play === 'dodge' && h.roll.cool <= 0) {
+    // about to be hit, and walking would come too late: some of the time it thinks of the roll
+    const soon = run.marks.some(k => k.dmg && k.t > REACTION && k.life - k.t < 0.22 && inMark(k, h.x, h.y));
+    if (soon && (run.nextId * 0.618) % 1 < ROLLS) go.roll = true;
+  }
+  return go;
 }
 
-/** Fights all the waves of the floor the run is on. `waves` gets what was picked up in each, the one he fell in too. */
-function playFloor(run: HuntRun, rng: Rng, play: Play, clock: { steps: number }): { cleared: number; won: boolean; waves: string[][] } {
-  const waves: string[][] = [];
+/** Plays the floor the run is on until it is cleared or he is beaten. */
+function playFloor(run: HuntRun, rng: Rng, play: Play, clock: { steps: number }): { won: boolean; packs: string[][]; picked: string[] } {
+  const packs: string[][] = [];
   const start = clock.steps;
-  let input = { dx: 0, dy: 0 };
-  for (let wave = 1; wave <= wavesOf(run.floor); wave++) {
-    startWave(run, wave, rng);
-    while (run.phase === 'fight' || run.phase === 'down') {
-      // a thumb changes its mind some eight times a second
-      if (clock.steps % 8 === 0) input = steer(run, play);
-      clock.steps++;
-      step(run, input, rng);
-      if ((clock.steps - start) * STEP > 900) return { cleared: wave - 1, won: false, waves };
-    }
-    waves.push([...run.picked]);
-    if (run.phase === 'beaten') return { cleared: wave - 1, won: false, waves };
+  let input: Input = { dx: 0, dy: 0 };
+  let quiet = 0;
+  // one who only stands there does so among the first pack
+  if (play === 'idle') while (run.phase === 'fight' && !run.packs.some(p => p.awake) && clock.steps < 3000) {
+    clock.steps++;
+    step(run, steer(run, 'chase'), rng);
   }
-  return { cleared: wavesOf(run.floor), won: true, waves };
+  while (run.phase === 'fight' || run.phase === 'down' || run.phase === 'meet') {
+    if (run.phase === 'meet') beginLair(run);
+    // a thumb changes its mind some eight times a second
+    if (clock.steps % 8 === 0) input = steer(run, play);
+    else input.roll = false;
+    clock.steps++;
+    for (const e of step(run, input, rng)) if (e.type === 'pack') packs.push(e.loot);
+    // and gives up once nobody comes any more: standing about clears no floor
+    quiet = run.packs.some(p => p.awake) ? 0 : quiet + STEP;
+    if (play === 'idle' && quiet > 20) break;
+    if ((clock.steps - start) * STEP > 900) break;
+  }
+  return { won: run.phase === 'clear', packs, picked: [...run.picked] };
 }
 
-/** One floor from full life; the last one, with the boss, unless another is named. `wave` is the waves cleared. */
-export function playHunt(dungeonId: string, weapon: Weapon, seed: number, play: Play = 'dodge', height = 1560, supplies: readonly Supply[] = [], floor = FLOORS): HuntResult {
+/** One floor from full life; the last one, with the boss, unless another is named. */
+export function playHunt(dungeonId: string, weapon: Weapon, seed: number, play: Play = 'dodge', supplies: readonly Supply[] = [], floor = FLOORS): HuntResult {
   const rng = rngFrom(seed);
-  const run = createRun(dungeonId, weapon, height, supplies, floor);
+  const run = createRun(dungeonId, weapon, supplies, floor);
+  startFloor(run, floor, rng);
   const clock = { steps: 0 };
   const f = playFloor(run, rng, play, clock);
-  return { won: f.won, wave: f.cleared, seconds: clock.steps * STEP, life: run.hero.hp, loot: f.waves.slice(0, f.cleared).flat(), waves: f.waves, run };
+  return { ...f, cleared: f.packs.length, seconds: clock.steps * STEP, life: run.hero.hp, loot: f.packs.flat(), run };
 }
 
-export interface FloorResult { floor: number; cleared: number; waves: string[][] }
+export interface FloorResult { floor: number; won: boolean; packs: string[][]; picked: string[] }
 export interface Outing { floors: FloorResult[]; beaten: boolean; seconds: number; life: number }
 
 /** From floor `from` down, as long as `goOn` says so after a floor cleared. */
 export function playOuting(dungeonId: string, weapon: Weapon, seed: number, from: number, goOn: (run: HuntRun, done: number) => boolean, supplies: readonly Supply[] = [], prize = true, bag = 1): Outing {
   const rng = rngFrom(seed);
-  const run = createRun(dungeonId, weapon, 1560, supplies, from, bag);
+  const run = createRun(dungeonId, weapon, supplies, from, bag);
   run.prize = prize;
   const clock = { steps: 0 };
   const floors: FloorResult[] = [];
-  for (;;) {
+  for (let floor = from; ; floor++) {
+    startFloor(run, floor, rng);
     const f = playFloor(run, rng, 'dodge', clock);
-    floors.push({ floor: run.floor, cleared: f.cleared, waves: f.waves });
-    if (!f.won || run.floor >= FLOORS || !goOn(run, floors.length)) return { floors, beaten: !f.won, seconds: clock.steps * STEP, life: run.hero.hp };
-    toFloor(run, run.floor + 1);
+    floors.push({ floor, ...f });
+    if (!f.won || floor >= FLOORS || !goOn(run, floors.length)) return { floors, beaten: !f.won, seconds: clock.steps * STEP, life: run.hero.hp };
   }
 }

@@ -1,9 +1,9 @@
-/** Whether the nested entries of a save can be played with. `alchemy`, `orders`, `hunt`, `bosses`, `paths`, `guild`, `stories` and `forgeSet` are cleaned, not rejected. */
+/** Whether the nested entries of a save can be played with. `alchemy`, `orders`, `hunt`, `bosses`, `paths`, `stage`, `stories` and `forgeSet` are cleaned, not rejected. */
 import { isIngredient } from './alchemy';
 import { HUNT, ORDERS, SHOP_SIZE, SUPPLIES, HELPERS } from './config';
 import { noHelpers } from './helpers';
 import { BASE_MATERIALS, DUNGEONS, NAMES, WEAPON_TYPES, slotOf } from './data';
-import type { Hunt, Order, Pedlar, Supply, Helpers } from './types';
+import type { Hunt, Order, Pedlar, Stage, Supply, Helpers } from './types';
 
 type Check = (v: unknown) => boolean;
 
@@ -39,7 +39,7 @@ const trip = shape({
 
 const adventurer = shape({
   id: num, name: str, look,
-  favourite: type, level: num, hearts: count, weapon: orNull(weapon), trip: orNull(trip),
+  favourite: type, level: num, bond: count, xp: count, met: bool, weapon: orNull(weapon), trip: orNull(trip),
   restUntil: num, wins: num, fails: num, lastDungeon: orNull(dungeonId),
 });
 
@@ -62,8 +62,8 @@ export function cleanVisitor(v: unknown): unknown {
 }
 
 const whole = (from: number, to: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= from && (v as number) <= to;
-// a hunt from before there were floors went to five waves
-const hunt = shape({ dungeon: dungeonId, weapon, breaks: bool, wave: whole(0, 5), loot: list(lootId) });
+// `wave` counts the packs cleared
+const hunt = shape({ dungeon: dungeonId, weapon, breaks: bool, wave: whole(0, Math.max(...HUNT.floors.map(f => f.path - 1 + f.side))), loot: list(lootId) });
 const floorNo = whole(1, HUNT.floors.length);
 
 const supply = oneOf('potion', 'salve', 'whetstone', 'charm');
@@ -105,8 +105,10 @@ export function cleanPaths(v: unknown): string[] | null {
   }
   return open;
 }
-/** The handed-over weapon only counts for the dungeon that is next. */
-export const cleanGuild = (v: unknown, paths: string[]): string | null => (typeof v === 'string' && v === DUNGEONS[paths.length + 1]?.id ? v : null);
+
+const stage = shape({ n: oneOf(1, 2, 3), given: bool, levels: bool });
+/** The stage under way; the first when damaged. */
+export const cleanStage = (v: unknown): Stage => (stage(v) ? (v as Stage) : { n: 1, given: false, levels: false });
 
 const pedlar = shape({
   ms: count, riddles: count,
