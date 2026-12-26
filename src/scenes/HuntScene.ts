@@ -1,10 +1,11 @@
 import Phaser from 'phaser';
-import { HUNT } from '../core/config';
+import { HUNT, STAGE } from '../core/config';
 import { material } from '../core/data';
 import { type HuntEvent, type HuntRun, type Mark, STEP, beginLair, createRun, floorOf, onBoss, startFloor, step } from '../core/hunt';
 import { FLOORS, canDescend, clearWave, descend, endHunt, huntBreaks, huntPrize, huntWear, startHunt } from '../core/hunting';
 import { way } from '../core/huntMap';
 import { stageStatus } from '../core/stages';
+import { closedFloorHint } from '../view/stageHint';
 import { rngFrom } from '../core/rng';
 import type { Rng, Supply, Weapon } from '../core/types';
 import { t } from '../i18n';
@@ -721,7 +722,7 @@ export class HuntScene extends Phaser.Scene {
 
     // the way down
     layer.add(stairsDown(this, 360, top + 200, 560, 240, HUNT_LOOKS[this.place].glow, spent || capped));
-    const ahead = spent ? t('hunt.stairs.spent') : capped ? t(down > 5 ? 'hunt.map.stage.3' : 'hunt.map.stage.2') : t('hunt.stairs', { n: down, twist: t(`hunt.twist.${twist}`) });
+    const ahead = spent ? t('hunt.stairs.spent') : capped ? t('hunt.next.closed', { floor: down }) : t('hunt.stairs', { n: down, twist: t(`hunt.twist.${twist}`) });
     layer.add(fitText(txt(this, 360, top + 108, ahead, 32, spent ? INK.red : INK.gold, { weight: 700, stroke: true }), 600));
 
     // what is in the bag
@@ -737,7 +738,9 @@ export class HuntScene extends Phaser.Scene {
     const breaks = !spent && !capped && huntBreaks(weapon, this.place, hunt.supplies);
     const words = spent ? t('hunt.clear.spent') : capped ? weaponTitle(getState(), weapon) : t(breaks ? 'hunt.clear.breaks' : 'hunt.clear.weapon', { n: Math.round(left), after: Math.max(0, Math.round(left - wear)) });
     this.meter(layer, top + 706, left / weapon.stats.durability, breaks || spent ? 0xe04a38 : 0x60a8e8, weaponPic(this, 0, 0, 70, weapon.recipe, weapon.quality, weapon.element), words, breaks || spent ? INK.red : INK.cream);
-    layer.add(fitText(txt(this, 360, top + 776, spent || capped ? t('hunt.clear.home') : t('hunt.clear.risk'), 27, spent || capped ? INK.cream : INK.red, { weight: 600 }), 590));
+    const hint = capped ? closedFloorHint(getState(), this.place) : null;
+    const foot = hint ?? (spent || capped ? t('hunt.clear.home') : t('hunt.clear.risk'));
+    layer.add(fitText(txt(this, 360, top + 776, foot, 27, hint ? INK.green : spent || capped ? INK.cream : INK.red, { weight: 600 }), 590));
 
     if (spent || capped) {
       layer.add(button(this, 360, top + 896, 440, t('hunt.home.all', { n: loot.length }), () => this.finish(false), { h: 128, size: 40 }));
@@ -881,6 +884,8 @@ export class HuntScene extends Phaser.Scene {
       news.push(t('hunt.end.path', { name: t(`dungeon.${quest.next}`) }));
     if (quest?.n === 2 && quest.dungeon === this.place && quest.floor!.done && this.floorWas < quest.floor!.need)
       news.push(t('hunt.end.miniboss', { name: t(`dungeon.${this.place}`) }));
+    const hint = how === 'beaten' || !quest || (s.floors[this.place] ?? 0) < STAGE.floors[quest.n - 1] ? null : closedFloorHint(s, this.place);
+    if (hint) news.push(hint);
     if (s.alchemy.riddles.length > this.riddles) news.push(t('hunt.end.riddle'));
     const h = 84 + 100 + rows * (size + 6) + 20 + 116 + news.length * 48 + 150;
     let y = mid - h / 2 + 24;

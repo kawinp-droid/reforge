@@ -6,6 +6,7 @@ import { FLOORS, floorLimit, floorsCleared, huntBreaks, huntReady, huntWear, ope
 import { supplyCost } from '../core/supplies';
 import type { Supply, Weapon } from '../core/types';
 import { t } from '../i18n';
+import { closedFloorHint } from '../view/stageHint';
 import { getState, onChange } from '../store';
 import { art, cover, lazyArt, weaponPic } from '../view/art';
 import { readFlag, writeFlag } from '../view/flags';
@@ -174,7 +175,11 @@ export class HuntPickScene extends Phaser.Scene {
   }
 
   private pickFloor(floor: number): void {
-    if (floor > openFloor(getState(), this.place)) return toast(this, t(floor > floorLimit(getState(), this.place) ? (floor > 5 ? 'hunt.map.stage.3' : 'hunt.map.stage.2') : 'hunt.map.locked', { n: floor - 1 }));
+    if (floor > openFloor(getState(), this.place)) {
+      const shut = floor > floorLimit(getState(), this.place);
+      const words = shut ? closedFloorHint(getState(), this.place) ?? t(floor > 5 ? 'hunt.map.stage.3' : 'hunt.map.stage.2') : t('hunt.map.locked', { n: floor - 1 });
+      return toast(this, words);
+    }
     if (floor === this.floor) return;
     sfx('tap');
     this.floor = floor;

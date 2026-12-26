@@ -377,7 +377,7 @@ export async function playStages({ browser, url, blank, key, save, t, config, wa
     const first = STAGE.floors[0];
     await toMap(1, first);
     await shot('shut-floor-1');
-    await refused(String(first + 1), t('hunt.map.stage.2', { n: first }), 'shut-floor-toast');
+    await refused(String(first + 1), t('hunt.next.explore', { floor: first + 1 }), 'shut-floor-toast');
     // the next dungeon names what its way still asks; one further off, the dungeon before it
     const lockedWords = t('hunt.locked', { name: t('dungeon.mine'), left: '\u0000' }).split('\u0000')[0];
     const before = await chosen();
@@ -393,7 +393,7 @@ export async function playStages({ browser, url, blank, key, save, t, config, wa
     await refused(t('dungeon.firecave'), t('path.later', { prev: t('dungeon.mine') }), 'shut-dungeon-later');
     const second = STAGE.floors[1];
     await toMap(2, second);
-    await refused(String(second + 1), t('hunt.map.stage.3', { n: second }), 'shut-floor-toast-2');
+    await refused(String(second + 1), t('hunt.next.levels', { floor: second + 1, level: STAGES.meadow.miniboss.level, n: STAGES.meadow.miniboss.people }), 'shut-floor-toast-2');
   }
 
   async function deepest({ page, shot, state, scene, at, where, showing, tap, tapText, finger, start }) {
@@ -420,7 +420,7 @@ export async function playStages({ browser, url, blank, key, save, t, config, wa
     const home = await where('Hunt', t('hunt.home.all', { n: loot }));
     await shot('deepest-floor');
     assert.equal((await state()).floors.meadow, floor);
-    assert.ok(await showing('Hunt', t('hunt.map.stage.2')), 'it says why there is no further down');
+    assert.ok(await showing('Hunt', t('hunt.next.explore', { floor: floor + 1 })), 'it says why there is no further down');
     assert.equal(await showing('Hunt', t('hunt.clear.go', { n: floor + 1 })), false, 'only the way home');
     await tap(home);
     await page.waitForFunction(() => window.__reforge.getState().hunt === null);
