@@ -292,7 +292,8 @@ export class Hammer implements Step {
     const free = this.openAt - game.clock;
     const key = blessed ? CUTIN.goddess : CUTIN.hero;
     if (free < 420) return;
-    sfx('cutin');
+    sfx('cutin', 0, 0.5); // under the voice
+    sfx(blessed ? 'voice-goddess' : 'voice-hero');
     stage.fire.surge(0.9);
     stage.fx.flash(stage.palette.hot, 0.5, 160);
     stage.fx.shake(8);

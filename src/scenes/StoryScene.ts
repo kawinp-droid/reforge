@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { duck, music, sfx } from '../audio';
+import { duck, hush, music, sfx, speak } from '../audio';
 import { endStory } from '../core/stories';
 import { t } from '../i18n';
 import { act } from '../store';
@@ -13,6 +13,7 @@ import { Speech, lineMs } from '../view/story/speech';
 import type { Tale, Told } from '../view/story/tale';
 import { Hint, type Touch } from '../view/story/touch';
 import { Unlock } from '../view/story/unlock';
+import { voiceMs } from '../view/story/voiceMs';
 import { button, calm } from '../view/ui';
 
 const LAYER = { fx: 20, veil: 30, bars: 40, words: 50, skip: 60 } as const;
@@ -84,11 +85,13 @@ export class StoryScene extends Phaser.Scene {
       set: setOf(this.story.dungeon),
       veil: (color, alpha) => void veil.setFillStyle(color, 1).setAlpha(alpha),
       say: (at, who, words, more = 0) => {
-        const end = at + lineMs(t(words)) + more;
+        // long enough to be read, and never cut off before it has been heard
+        const end = at + Math.max(lineMs(t(words)), voiceMs(words) + 450) + more;
         this.tl.at(at, () => {
           this.speech?.destroy();
           this.speech = new Speech(this, t(who), t(words), calm(), LAYER.words);
           this.fx.pin(this.speech.box);
+          speak(words);
         });
         this.tl.at(end, () => this.hush());
         this.marks.push(end);
@@ -112,6 +115,7 @@ export class StoryScene extends Phaser.Scene {
     const title = this.unlock.tell(this.told.end);
     this.tl.at(title, () => this.reward());
     this.marks.sort((a, b) => a - b);
+    this.events.once('shutdown', hush);
     this.input.on('pointerdown', (p: Phaser.Input.Pointer, over: unknown[]) => {
       if (!this.touch) return this.tap();
       if (over.length) return;
@@ -152,6 +156,7 @@ export class StoryScene extends Phaser.Scene {
   }
 
   private hush(): void {
+    hush();
     this.speech?.destroy();
     this.speech = null;
   }

@@ -1,6 +1,48 @@
 Sounds from Soundza, free for commercial use, no attribution needed: https://soundza.com/license
 If this project is shared publicly, a link to soundza.com is appreciated, e.g. 'Sound effects: soundza.com'.
 
+- voice-hero.mp3 — "(AI-generated voice) finishing shout" — https://soundza.com/g/cz4f4r3sk17gackr7s1grmw3
+- voice-goddess.mp3 — "(AI-generated voice) cheer" — https://soundza.com/g/fwwtyrdtobe873vzra0v5pc2
+- voice-intro-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/yc5oiwup6lj30r25b4b8eh2z
+- voice-intro-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/iu3ugi57ii8e13jawuqr48br
+- voice-intro-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/c34h9nnztzlx8fydawz9o0pc
+- voice-intro-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/rj5u8uol946m4wz8cjvog1e5
+- voice-intro-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/go1cb04mvc3j3kpix1v0rjlk
+- voice-intro-6.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/q4x2208teum71p9ox0qkhdlj
+- voice-intro-7.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/zx6550udpcxzqxesr9ygh67z
+- voice-intro-8.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/j0wivitw9nb1ucmbe5ypzq1g
+- voice-story-meadow-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/pz4100k0gcwlxmo0iqollg1r
+- voice-story-meadow-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/oo8okbnpjrfhsolgqpf7y7q7
+- voice-story-meadow-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/yfhd7fgz034ibemx91qtfof2
+- voice-story-meadow-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/hp4wpd2tlpnjujmq2ubh65zo
+- voice-story-meadow-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/bfwyr2xyglhi2yh3rljtbi3s
+- voice-story-meadow-6.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/j9lgd31ve6p7yj0wu5fx5eom
+- voice-story-meadow-7.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/nzgb1lbo0ayn66k9xrbodsp6
+- voice-story-meadow-8.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/km1ovomx0vmj55xuuv8b1x41
+- voice-story-meadow-9.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/cnqqd2thidtv24ezczooqqzr
+- voice-story-mine-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/khe90a0j60vri3klhrvy0k3x
+- voice-story-mine-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/ateknwp7u9e738kx7ri6ybcj
+- voice-story-mine-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/r9gkds7koeyh5r15tznl43eg
+- voice-story-mine-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/nskqi9ijmyxa9im88cg3f247
+- voice-story-mine-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/ajx2dbkt2acg5c3l60namd8m
+- voice-story-mine-6.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/k1u2rwu50r7q5xtarfk9fgh0
+- voice-story-mine-7.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/j5f7chuhkteb9huln2gqrxbf
+- voice-story-firecave-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/c2kuytb03p4zqji4lu0yuhit
+- voice-story-firecave-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/wnh32838qnzgsj6kunw7o9w3
+- voice-story-firecave-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/tajietorbxu5busaa9q8l1nd
+- voice-story-firecave-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/uy77o69a9qo80vihwuwgbajb
+- voice-story-firecave-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/ae0czyhr6esdovgjfn5qek3t
+- voice-story-swamp-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/zkec9i4pcjxoo8z5kgcl7grm
+- voice-story-swamp-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/vipan31adge2ih5wnhoosz9w
+- voice-story-swamp-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/p51abqiwd0tkxjp399n5xoz6
+- voice-story-swamp-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/q81wsot0tksjdjxn8xy4o4w0
+- voice-story-swamp-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/t46s9svlmbi9gy95lchlw76n
+- voice-story-ruins-1.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/qjrlzdud5vy5vmohiv59sg7r
+- voice-story-ruins-2.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/h5l19x1y3jf8yj6vf2i4n812
+- voice-story-ruins-3.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/y9kq88bmfjmgml2grkq2arpg
+- voice-story-ruins-4.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/l3scvexkim8ptsdysxykk27g
+- voice-story-ruins-5.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/dnw28ogfdotofe769faznpkw
+- voice-story-ruins-6.mp3 — "(AI-generated voice) cutscene line" — https://soundza.com/g/zx82xe30vg7x476l1ig0qeva
 - hammer-1.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
 - hammer-2.mp3 — "Metal Hammer Hit 2" — https://soundza.com/sound/metal-hammer-hit-2
 - hammer-2.mp3 — "Metal Hammer Hit 1" — https://soundza.com/sound/metal-hammer-hit-1

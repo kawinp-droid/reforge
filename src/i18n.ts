@@ -637,6 +637,7 @@ export const TEXT: Record<string, string> = {
   'settings.on': 'เปิด',
   'settings.off': 'ปิด',
   'settings.replay': 'ดูฉากเปิดอีกครั้ง',
+  'settings.thanks': 'ขอบคุณเสียงจาก soundza.com',
   'replay.title': 'ดูเรื่องราวอีกครั้ง',
   'replay.opening': 'ฉากเปิด',
   'replay.meadow': 'ช่างเฒ่า',

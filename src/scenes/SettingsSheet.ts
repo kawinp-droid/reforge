@@ -90,6 +90,13 @@ const replayTiles: Row = (scene, layer, y) => {
   }
 };
 
+/** Where the sounds and the voices come from; a tap opens their page. */
+function thanks(scene: Phaser.Scene, y: number): Phaser.GameObjects.Container {
+  const box = scene.add.container(scene.scale.width / 2, y, [txt(scene, 0, 0, t('settings.thanks'), 26, INK.gold)]);
+  tappable(box, 500, 88, () => void window.open('https://soundza.com', '_blank', 'noopener'));
+  return box;
+}
+
 /** How much room the replays take: rows of three under a heading. */
 const tilesTall = (n: number): number => 44 + Math.ceil(n / 3) * (TILE.h + TILE.gap) + 10;
 
@@ -148,7 +155,8 @@ export function openSettings(scene: Phaser.Scene): void {
   layer.add([
     panel(scene, width / 2, height / 2, 620, h, 'wood'),
     txt(scene, width / 2, top + 66, t('settings.title'), 44, INK.gold, { weight: 700 }),
-    txt(scene, width / 2, top + h - 156, t('title.version', { v: __VERSION__ }), 26, INK.dim),
+    txt(scene, width / 2, top + h - 218, t('title.version', { v: __VERSION__ }), 26, INK.dim),
+    thanks(scene, top + h - 170),
   ]);
   let y = top + 170;
   for (const { row, tall } of rows) {
@@ -157,15 +165,15 @@ export function openSettings(scene: Phaser.Scene): void {
   }
   // the way out of the whole game: last, small, red and behind a line of its own
   const line = scene.add.graphics();
-  line.lineStyle(3, 0x120906, 0.8).lineBetween(width / 2 - 250, top + h - 290, width / 2 + 250, top + h - 290);
-  line.lineStyle(2, 0xb5542e, 0.6).lineBetween(width / 2 - 250, top + h - 287, width / 2 + 250, top + h - 287);
+  line.lineStyle(3, 0x120906, 0.8).lineBetween(width / 2 - 250, top + h - 350, width / 2 + 250, top + h - 350);
+  line.lineStyle(2, 0xb5542e, 0.6).lineBetween(width / 2 - 250, top + h - 347, width / 2 + 250, top + h - 347);
   const install = wayNow() !== null;
-  layer.add([line, button(scene, width / 2 + (install ? 138 : 0), top + h - 228, install ? 260 : 320, t('reset.open'), () => {
+  layer.add([line, button(scene, width / 2 + (install ? 138 : 0), top + h - 290, install ? 260 : 320, t('reset.open'), () => {
     layer.destroy();
     openReset(scene, () => openSettings(scene));
   }, { style: 'red', h: 90, size: 30 })]);
   if (install) {
-    layer.add(button(scene, width / 2 - 138, top + h - 228, 260, t('install.settings'), () => {
+    layer.add(button(scene, width / 2 - 138, top + h - 290, 260, t('install.settings'), () => {
       layer.destroy();
       openInstall(scene, () => openSettings(scene));
     }, { h: 90, size: 30 }));

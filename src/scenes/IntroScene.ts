@@ -12,7 +12,7 @@ import { openRestart } from './RestartSheet';
 import { askNames } from '../view/nameEntry';
 import { validName } from '../view/name';
 import { OpeningAct, type Anvil } from '../view/openingAct';
-import { duck, music, sfx, type SfxName } from '../view/sound';
+import { duck, hush, music, sfx, speak, type SfxName } from '../view/sound';
 import { INK, button, calm, goddessFigure, panel, plate, txt } from '../view/ui';
 
 const NAME_MAX = 12;
@@ -216,7 +216,10 @@ export class IntroScene extends Phaser.Scene {
     this.timers = [];
     this.fx = new Fx(this, 5, 0);
     music('shop');
-    this.events.once('shutdown', () => duck(1));
+    this.events.once('shutdown', () => {
+      duck(1);
+      hush();
+    });
     const { width } = this.scale;
     this.input.on('pointerup', (_p: unknown, over: unknown[]) => {
       // the skip button is over the picture; a quick second tap must not eat a line
@@ -232,6 +235,7 @@ export class IntroScene extends Phaser.Scene {
   }
 
   private clear(): void {
+    hush();
     this.tweens.killTweensOf(this.shown);
     for (const o of this.shown) o.destroy();
     for (const timer of this.timers) timer.remove();
@@ -398,6 +402,7 @@ export class IntroScene extends Phaser.Scene {
     });
     if (!still) this.play(special, picture);
 
+    speak(`intro.${page + 1}`);
     const full = t(`intro.${page + 1}`);
     const line = txt(this, width / 2, 0, full, 34, INK.cream, { wrap: 580 });
     const boxH = Math.max(230, line.height + 130);
@@ -435,6 +440,7 @@ export class IntroScene extends Phaser.Scene {
     this.naming = true;
     // whatever the story still had coming stays away from the form
     for (const timer of this.timers) timer.remove();
+    hush();
     duck(1);
     // watched again: the names are already chosen and nothing is to be written
     if (this.replay) return void this.scene.start('Shop', { settings: true });

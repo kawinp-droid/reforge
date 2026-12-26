@@ -6,7 +6,8 @@ import { getState, onChange } from './store';
 import { fileUrl } from './view/fileUrl';
 
 export type SfxName = 'tap' | 'hammer' | 'fire' | 'bellows' | 'quench' | 'door' | 'knock' | 'coin' | 'loot' | 'success' | 'injured' | 'farewell' | 'levelup' | 'cast' | 'alchemy' | 'explode'
-  | 'whoosh' | 'impact' | 'charge' | 'slash' | 'cutin' | 'clang' | 'ignite' | 'horn';
+  | 'whoosh' | 'impact' | 'charge' | 'slash' | 'cutin' | 'clang' | 'ignite' | 'horn'
+  | 'voice-hero' | 'voice-goddess';
 export type Track = 'shop' | 'forge' | null;
 
 /** The one place a sound's address is built. */
@@ -22,7 +23,7 @@ const LOOPS: Record<string, [start: number, end: number]> = {
 const SHORT = [
   'tap', 'hammer-1', 'hammer-2', 'hammer-3', 'hammer-4', 'bellows', 'quench', 'door', 'knock', 'coin',
   'loot-1', 'loot-2', 'loot-3', 'loot-4', 'loot-5', 'success', 'injured', 'farewell', 'levelup', 'cast', 'alchemy', 'explode', 'fire',
-  'whoosh', 'impact', 'charge', 'slash', 'cutin', 'clang', 'ignite', 'horn',
+  'whoosh', 'impact', 'charge', 'slash', 'cutin', 'clang', 'ignite', 'horn', 'voice-hero', 'voice-goddess',
 ];
 
 const MUSIC_GAIN = 0.4;
@@ -181,6 +182,31 @@ export function sfx(name: SfxName, n = 0, volume = 1): void {
       gain.gain.linearRampToValueAtTime(0, now + 1.3);
       source.start(now, LOOPS.fire[0], 1.3);
     } else source.start();
+  });
+}
+
+let spoken: AudioBufferSourceNode | null = null;
+/** Counts the lines, so that one which arrives after it was cut off stays quiet. */
+let lineNo = 0;
+
+/** Cuts off whoever is speaking. */
+export function hush(): void {
+  lineNo++;
+  spoken?.stop();
+  spoken = null;
+}
+
+/** A cutscene line by its words' key (`intro.1` is read from `voice-intro-1.mp3`); only one at a time. */
+export function speak(line: string): void {
+  hush();
+  if (!ctx || ctx.state !== 'running' || !getState().settings.sfx) return;
+  const mine = lineNo;
+  void load(`voice-${line.replace(/\./g, '-')}`).then(buffer => {
+    if (!buffer || !ctx || mine !== lineNo) return;
+    spoken = ctx.createBufferSource();
+    spoken.buffer = buffer;
+    spoken.connect(sfxBus);
+    spoken.start();
   });
 }
 
