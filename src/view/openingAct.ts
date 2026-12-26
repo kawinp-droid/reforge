@@ -301,6 +301,8 @@ export class OpeningAct {
     this.sparks = trips.map((_, i) => add.image(strike.x, strike.y, 'fx-dot').setDisplaySize(20, 20)
       .setTint(i % 4 ? 0xffb050 : 0xfff0c8).setBlendMode('ADD').setDepth(LOGO_DEPTH + 2).setVisible(false));
     show.show(last, () => this.sparks.forEach(s => s.setVisible(true)));
+    // the sparks are heard drawing together
+    show.show(last + 150, () => sfx('charge', 0, 0.8));
     show.span(last, 1250, k => {
       this.sparks.forEach((s, i) => {
         const p = trips[i];
@@ -326,6 +328,8 @@ export class OpeningAct {
       p.setAlpha(Math.min(1, k * 2));
       p.y = this.homes[i] - 46 * (1 - k);
     }), EASE.back);
+    // and the board catches on its chains
+    show.show(last + 1950, () => sfx('clang', 0, 0.6));
     // the dark draws back off the title, which has been there all along
     show.at(last + 2300, () => this.logo.lights.forEach(l => l.setVisible(true)));
     show.span(last + 2300, 850, k => this.root.setAlpha(1 - k), EASE.soft);
